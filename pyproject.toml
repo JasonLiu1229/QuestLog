@@ -1,0 +1,32 @@
+[project]
+name = "questlog-mcp"
+version = "0.1.0"
+description = "QuestLog: an MCP server for gamers. Upcoming games, free games, similar games, and (soon) your wishlist and taste profile."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "mcp>=2.4,<3",
+    "httpx>=0.28",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.6",
+    "keyring>=25",
+]
+
+[project.scripts]
+questlog-mcp = "questlog_mcp.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "respx>=0.22",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.0,<0.20"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
