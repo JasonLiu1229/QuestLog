@@ -112,7 +112,7 @@ claude mcp add questlog -- uv run --directory C:\Users\jason\Documents\Private\G
 ## Testing
 
 ```powershell
-uv run pytest                                          # 55 offline tests, all APIs mocked
+uv run pytest                                          # 73 offline tests, all APIs mocked
 uv run questlog-mcp check                              # live check of every data source
 ```
 
@@ -175,7 +175,10 @@ src/questlog_mcp/
   so Claude can rank and explain. If IGDB has no list, it falls back to popular games that
   share the genres and themes.
 - **Free games**: Epic's own feed is the source for Epic (it includes next week's game);
-  GamerPower adds Steam, GOG, itch.io and others.
+  GamerPower adds Steam, GOG, itch.io and others. Titles are cleaned up
+  ("Breathedge (Steam) Key Giveaway" becomes "Breathedge" on Steam), GamerPower's links are
+  followed to the real claim page (Steam, GOG, Fanatical...), and its short "how to claim"
+  text is included. Key giveaways can sell out before their end date.
 - Credentials are read when the first IGDB tool runs. After `setup`, restart Claude.
 
 ## Data sources

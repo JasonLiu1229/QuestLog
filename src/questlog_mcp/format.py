@@ -145,6 +145,7 @@ def similar(source: dict[str, Any], games: list[dict[str, Any]], from_list: bool
 
 
 def free_games(games: list[FreeGame], *, now: datetime, notes: list[str], include_upcoming: bool) -> str:
+    notes = list(notes)
     current = [g for g in games if g.status == "now"]
     upcoming_list = [g for g in games if g.status == "upcoming"] if include_upcoming else []
     lines: list[str] = []
@@ -161,6 +162,11 @@ def free_games(games: list[FreeGame], *, now: datetime, notes: list[str], includ
             lines.append("  End date not announced")
         if g.url:
             lines.append(f"  Claim: {g.url}")
+        if g.how_to:
+            lines.append(f"  How: {g.how_to}")
+
+    if any(g.is_key for g in current):
+        notes.append("Key giveaways can run out before their end date.")
 
     if include_upcoming:
         if upcoming_list:

@@ -1,6 +1,8 @@
 from datetime import UTC, datetime
 
+import httpx
 import pytest
+import respx
 
 from questlog_mcp import freegames
 from questlog_mcp.errors import NotFoundError
@@ -64,9 +66,87 @@ def test_parse_epic_bad_shape():
 
 def test_parse_gamerpower():
     games = freegames.parse_gamerpower(GAMERPOWER)
-    assert [g.title for g in games] == ["Free Now (Epic Games)", "Steam Thing"]
+    assert [g.title for g in games] == ["Free Now", "Steam Thing"]
     assert games[0].store == "Epic Games Store" and games[0].ends_at == datetime(2026, 12, 25, 16, tzinfo=UTC)
     assert games[1].store == "Steam" and games[1].worth is None and games[1].ends_at is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "title", "store", "is_key"),
+    [
+        ("Breathedge (Steam) Key Giveaway", "Breathedge", "Steam", True),
+        ("MOLOKAUST (itch.io) Giveaway", "MOLOKAUST", "itch.io", False),
+        ("Will Glow the Wisp (itchio)", "Will Glow the Wisp", "itch.io", False),
+        ("Mysterious House (IndieGala) Giveaway", "Mysterious House", "IndieGala", False),
+        ("Sharknado VR (Rift) Giveaway", "Sharknado VR", "Meta Rift (VR)", False),
+        ("Dual Chroma: Academy Carols (itch.io) Giveaway", "Dual Chroma: Academy Carols", "itch.io", False),
+        ("The Dark Meadow (Mobile) Giveaway", "The Dark Meadow", "", False),
+        # real parts of a name stay
+        ("Final Fantasy VII (Remake) Giveaway", "Final Fantasy VII (Remake)", None, False),
+        ("Monkey Island Keys (GOG) Giveaway", "Monkey Island Keys", "GOG", False),
+        ("Keyboard Hero Giveaway", "Keyboard Hero", None, False),
+    ],
+)
+def test_clean_title(raw, title, store, is_key):
+    assert freegames.clean_title(raw) == (title, store, is_key)
+
+
+def test_store_tag_beats_platforms_and_mobile_uses_platforms():
+    games = freegames.parse_gamerpower([
+        {"title": "Leaper (IndieGala) Giveaway", "platforms": "PC, DRM-Free", "type": "Game", "status": "Active"},
+        {"title": "The Dark Meadow (Mobile) Giveaway", "platforms": "Epic Games Store, Android, iOS",
+         "type": "Game", "status": "Active"},
+    ])
+    assert [g.store for g in games] == ["IndieGala", "Epic Games Store, Android, iOS (mobile)"]
+
+
+def test_instructions_are_shortened():
+    long = "1. Click the button.\r\n2. " + "Do the thing. " * 40
+    (game,) = freegames.parse_gamerpower([
+        {"title": "X (Steam) Key Giveaway", "platforms": "PC, Steam", "type": "Game",
+         "status": "Active", "instructions": long},
+    ])
+    assert game.is_key and game.how_to.startswith("1. Click the button. 2. Do the thing.")
+    assert len(game.how_to) <= freegames.INSTRUCTIONS_CHARS and game.how_to.endswith("…")
+
+
+@respx.mock
+async def test_resolve_follows_redirect_to_store():
+    respx.get("https://www.gamerpower.com/open/x").mock(
+        return_value=httpx.Response(302, headers={"Location": "https://www.fanatical.com/en/game/x?ref=gp"})
+    )
+    respx.get("https://www.fanatical.com/en/game/x?ref=gp").mock(return_value=httpx.Response(200, text="page"))
+    async with httpx.AsyncClient() as http:
+        url = await freegames.resolve_claim_url(http, "https://www.gamerpower.com/open/x")
+    assert url == "https://www.fanatical.com/en/game/x?ref=gp"
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="<script>location='...'</script>"),  # no HTTP redirect: stays on GamerPower
+        httpx.Response(404),
+        httpx.ConnectError("down"),
+    ],
+)
+async def test_resolve_falls_back_to_gamerpower_link(response):
+    route = respx.get("https://www.gamerpower.com/open/x")
+    if isinstance(response, Exception):
+        route.mock(side_effect=response)
+    else:
+        route.mock(return_value=response)
+    async with httpx.AsyncClient() as http:
+        assert await freegames.resolve_claim_url(http, "https://www.gamerpower.com/open/x") == (
+            "https://www.gamerpower.com/open/x"
+        )
+
+
+async def test_resolve_skips_non_gamerpower_links():
+    async with httpx.AsyncClient() as http:  # no mock: a request here would fail the test
+        assert await freegames.resolve_claim_url(http, "https://store.epicgames.com/p/x") == (
+            "https://store.epicgames.com/p/x"
+        )
 
 
 def test_gamerpower_no_giveaways_message():

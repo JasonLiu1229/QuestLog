@@ -124,6 +124,7 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
         games = freegames.merge(epic_res, gp_res)
         if not include_upcoming:
             games = [g for g in games if g.status == "now"]
+        await freegames.resolve_claim_urls(ctx.http, games, ctx.cache)
         return fmt.free_games(games, now=now, notes=notes, include_upcoming=include_upcoming and want_epic)
 
     @mcp.tool(annotations=READ_ONLY)

@@ -1,6 +1,6 @@
 [project]
 name = "questlog-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "QuestLog: an MCP server for gamers. Upcoming games, free games, similar games, and (soon) your wishlist and taste profile."
 readme = "README.md"
 requires-python = ">=3.13"

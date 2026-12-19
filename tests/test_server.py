@@ -44,6 +44,25 @@ async def test_free_games_end_to_end(ctx):
 
 
 @respx.mock
+async def test_free_games_clean_titles_direct_links_and_how_to(ctx):
+    respx.get(freegames.EPIC_URL).mock(return_value=httpx.Response(200, json={"data": {"Catalog": {"searchStore": {"elements": []}}}}))
+    respx.get(f"{freegames.GAMERPOWER_URL}/giveaways").mock(return_value=httpx.Response(200, json=[{
+        "title": "Breathedge (Steam) Key Giveaway", "worth": "$24.99", "platforms": "PC, Steam",
+        "end_date": "2026-12-19 23:59:00", "type": "Game", "status": "Active",
+        "open_giveaway_url": "https://www.gamerpower.com/open/breathedge-steam-key-giveaway",
+        "instructions": "1. Link your Steam account.\r\n2. Add the game to your cart and check out.",
+    }]))
+    respx.get("https://www.gamerpower.com/open/breathedge-steam-key-giveaway").mock(
+        return_value=httpx.Response(302, headers={"Location": "https://www.fanatical.com/en/game/breathedge"}))
+    respx.get("https://www.fanatical.com/en/game/breathedge").mock(return_value=httpx.Response(200))
+    out = text_of(await build_server(ctx.settings, ctx).call_tool("get_free_games", {}))
+    assert "- Breathedge - Steam, normally $24.99" in out
+    assert "Claim: https://www.fanatical.com/en/game/breathedge" in out
+    assert "How: 1. Link your Steam account. 2. Add the game to your cart and check out." in out
+    assert "Note: Key giveaways can run out before their end date." in out
+
+
+@respx.mock
 async def test_free_games_survives_one_source_failing(ctx):
     respx.get(freegames.EPIC_URL).mock(return_value=httpx.Response(200, json=EPIC))
     respx.get(f"{freegames.GAMERPOWER_URL}/giveaways").mock(return_value=httpx.Response(500))

@@ -161,7 +161,13 @@ async def run_check() -> int:
 
         async def gp() -> str:
             games = await freegames.fetch_gamerpower(ctx.http, None)
-            return f"{len(games)} free games listed"
+            detail = f"{len(games)} free games listed"
+            if games and "gamerpower.com/open/" in games[0].url:
+                direct = await freegames.resolve_claim_url(ctx.http, games[0].url)
+                detail += "; direct claim links " + (
+                    "work" if direct != games[0].url else "unavailable, GamerPower links are used"
+                )
+            return detail
 
         async def epic() -> str:
             games = await freegames.fetch_epic(ctx.http, settings.epic_country, ctx.clock())
