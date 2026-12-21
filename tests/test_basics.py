@@ -14,12 +14,23 @@ from questlog_mcp.http import request_json
 # ---------- config ----------
 
 def test_core_always_enabled_and_unknown_ignored():
-    s = Settings(_env_file=None, questlog_modules="steam, Core ,bogus,steam")
-    assert s.module_names() == (["core"], ["steam", "bogus"])
+    s = Settings(_env_file=None, questlog_modules="steam, Core ,bogus,steam,library")
+    assert s.module_names() == (["core", "library"], ["steam", "bogus"])
 
 
 def test_default_modules():
-    assert Settings(_env_file=None).module_names() == (["core"], [])
+    assert Settings(_env_file=None).module_names() == (["core", "library", "taste"], [])
+
+
+def test_library_can_be_turned_off():
+    assert Settings(_env_file=None, questlog_modules="core").module_names() == (["core"], [])
+
+
+def test_country_and_currency():
+    s = Settings(_env_file=None, questlog_country="be")
+    assert (s.country, s.currency, s.epic_feed_country) == ("BE", "EUR", "BE")
+    assert Settings(_env_file=None, questlog_country="US", epic_country="nl").epic_feed_country == "NL"
+    assert Settings(_env_file=None, questlog_country="ZZ").currency is None
 
 
 # ---------- credentials ----------

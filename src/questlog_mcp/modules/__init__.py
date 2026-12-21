@@ -5,10 +5,13 @@ from collections.abc import Callable
 from mcp.server.mcpserver import MCPServer
 
 from ..context import AppContext
-from . import core
+from . import backlog, core, library, taste
 
 Register = Callable[[MCPServer, AppContext], None]
 
 MODULES: dict[str, Register] = {
     "core": core.register,
+    "library": library.register,
+    "taste": taste.register,
+    "backlog": backlog.register,
 }

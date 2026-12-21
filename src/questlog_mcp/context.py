@@ -1,4 +1,4 @@
-"""Shared state for one server process: settings, HTTP client, cache, IGDB client."""
+"""Shared state for one server process: settings, HTTP client, cache, API clients, database."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -9,9 +9,11 @@ import httpx
 from .cache import TTLCache
 from .config import Settings
 from .credentials import get_secret
+from .db import Database
 from .errors import ConfigError
 from .http import make_client
 from .igdb import IGDBClient
+from .prices import PriceClient
 
 
 def _utcnow() -> datetime:
@@ -25,6 +27,8 @@ class AppContext:
     clock: Callable[[], datetime] = _utcnow
     _http: httpx.AsyncClient | None = None
     _igdb: IGDBClient | None = None
+    _prices: PriceClient | None = None
+    _db: Database | None = None
 
     @property
     def http(self) -> httpx.AsyncClient:
@@ -44,6 +48,18 @@ class AppContext:
             self._igdb = IGDBClient(self.http, client_id, secret, self.cache)
         return self._igdb
 
+    def prices(self) -> PriceClient:
+        if self._prices is None:
+            self._prices = PriceClient(self.http, self.cache, self.settings.country)
+        return self._prices
+
+    def db(self) -> Database:
+        if self._db is None:
+            self._db = Database(self.settings.db_path)
+        return self._db
+
     async def aclose(self) -> None:
         if self._http is not None:
             await self._http.aclose()
+        if self._db is not None:
+            self._db.close()

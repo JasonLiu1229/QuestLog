@@ -94,6 +94,46 @@ class Filter:
     name: str
 
 
+# ---------- details for taste profile and recommendations ----------
+
+DETAIL_FIELDS = (
+    "name,url,first_release_date,game_type,total_rating,total_rating_count,"
+    "genres.name,themes.name,keywords.name,game_modes.name,player_perspectives.name,"
+    "platforms.abbreviation,platforms.name,similar_games,summary"
+)
+MAX_KEYWORDS = 40
+ID_BATCH = 200
+
+
+def _names_of(items: Any, limit: int | None = None) -> list[str]:
+    names = [i["name"] for i in items or [] if isinstance(i, dict) and i.get("name")]
+    return names[:limit] if limit else names
+
+
+def game_meta(game: dict[str, Any], ttb: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Compact, JSON-friendly summary of an IGDB game, stored in the local database."""
+    platforms = [p for p in game.get("platforms") or [] if isinstance(p, dict)]
+    return {
+        "id": game["id"],
+        "name": game.get("name") or "?",
+        "url": game.get("url"),
+        "first_release_date": game.get("first_release_date"),
+        "game_type": game.get("game_type", 0),
+        "rating": game.get("total_rating"),
+        "rating_count": game.get("total_rating_count") or 0,
+        "genres": _names_of(game.get("genres")),
+        "themes": _names_of(game.get("themes")),
+        "keywords": _names_of(game.get("keywords"), MAX_KEYWORDS),
+        "modes": _names_of(game.get("game_modes")),
+        "perspectives": _names_of(game.get("player_perspectives")),
+        "platforms": [p.get("abbreviation") or p.get("name") for p in platforms if p.get("abbreviation") or p.get("name")],
+        "platform_ids": [p["id"] for p in platforms if "id" in p],
+        "similar": [s if isinstance(s, int) else s.get("id") for s in game.get("similar_games") or []],
+        "summary": (game.get("summary") or "")[:300],
+        "ttb": ttb,
+    }
+
+
 class RateLimiter:
     """At most `per_second` request starts per second, `concurrent` open at once."""
 
@@ -356,6 +396,74 @@ class IGDBClient:
             f"sort total_rating_count desc; limit {limit};",
         )
         return source, fallback, False
+
+    # ---------- details for taste profile and recommendations ----------
+
+    async def details(self, ids: list[int]) -> list[dict[str, Any]]:
+        """Full details for many games, in batches."""
+        ids = [i for i in dict.fromkeys(ids) if i]
+        out: list[dict[str, Any]] = []
+        for start in range(0, len(ids), ID_BATCH):
+            chunk = ids[start : start + ID_BATCH]
+            out += await self.query(
+                "games", f"fields {DETAIL_FIELDS}; where id = ({','.join(map(str, chunk))}); limit 500;"
+            )
+        return out
+
+
+    async def time_to_beat(self, ids: list[int]) -> dict[int, dict[str, Any]]:
+        """Hours to finish (hastily / normally / completely), from IGDB players' submissions."""
+        ids = [i for i in dict.fromkeys(ids) if i]
+        out: dict[int, dict[str, Any]] = {}
+        for start in range(0, len(ids), ID_BATCH):
+            chunk = ids[start : start + ID_BATCH]
+            rows = await self.query(
+                "game_time_to_beats",
+                f"fields game_id,hastily,normally,completely,count; "
+                f"where game_id = ({','.join(map(str, chunk))}); limit 500;",
+            )
+            for r in rows:
+                gid = r.get("game_id")
+                if not gid:
+                    continue
+                hours = {k: round(r[k] / 3600, 1) for k in ("hastily", "normally", "completely") if r.get(k)}
+                if hours:
+                    out[int(gid)] = {**hours, "count": r.get("count") or 0}
+        return out
+
+
+    async def discover(
+        self, filters: list[Filter], *, now: datetime, limit: int, min_ratings: int = 50
+    ) -> list[int]:
+        """Ids of well-rated, released main games matching ALL the given genre/theme/keyword filters."""
+        where = [
+            f"game_type = ({','.join(map(str, MAIN_GAME_TYPES))})",
+            f"total_rating_count > {min_ratings}",
+            f"first_release_date < {int(now.timestamp())}",
+        ] + [f"{f.field} = ({f.id})" for f in filters]
+        body = f"fields id; where {' & '.join(where)}; sort total_rating desc; limit {limit};"
+        rows = await self._cache.get_or_set(
+            f"discover:{body}", DAY, lambda: self.query("games", body)
+        )
+        return [r["id"] for r in rows if "id" in r]
+
+
+    async def tag_filter(self, name: str) -> Filter | None:
+        """Genre or theme by its exact IGDB name (no network once the lists are cached)."""
+        for field, items in (
+            ("genres", await self._reference("genres", "name,slug")),
+            ("themes", await self._reference("themes", "name,slug")),
+        ):
+            for item in items:
+                if item.get("name") == name:
+                    return Filter(field, item["id"], item["name"])
+        return None
+
+
+    async def genre_and_theme_names(self) -> tuple[list[str], list[str]]:
+        genres = await self._reference("genres", "name,slug")
+        themes = await self._reference("themes", "name,slug")
+        return [g["name"] for g in genres], [t["name"] for t in themes]
 
 
 def _best_match(wanted: str, items: list[dict[str, Any]], keys: tuple[str, ...]) -> dict[str, Any] | None:

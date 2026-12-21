@@ -1,42 +1,18 @@
 """Core module: game search, upcoming games, free games, similar games."""
 
 import asyncio
-import functools
-import logging
-from collections.abc import Awaitable, Callable
-from typing import Annotated, ParamSpec
+from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .. import format as fmt
 from .. import freegames
 from ..context import AppContext
 from ..errors import QuestLogError
+from ._common import READ_ONLY, readable_errors
 
-log = logging.getLogger(__name__)
-
-P = ParamSpec("P")
-
-READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 FREE_GAMES_TTL = 30 * 60
-
-
-def readable_errors(fn: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str]]:
-    """Turn unexpected exceptions into a short message instead of a stack trace."""
-
-    @functools.wraps(fn)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
-        try:
-            return await fn(*args, **kwargs)
-        except QuestLogError:
-            raise
-        except Exception as exc:
-            log.exception("tool %s failed", fn.__name__)
-            raise QuestLogError(f"Unexpected error in {fn.__name__}: {type(exc).__name__}: {exc}") from exc
-
-    return wrapper
 
 
 def register(mcp: MCPServer, ctx: AppContext) -> None:
@@ -99,9 +75,9 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             if not want_epic:
                 return []
             return await ctx.cache.get_or_set(
-                f"epic:{ctx.settings.epic_country}:{int(now.timestamp()) // FREE_GAMES_TTL}",
+                f"epic:{ctx.settings.epic_feed_country}:{int(now.timestamp()) // FREE_GAMES_TTL}",
                 FREE_GAMES_TTL,
-                lambda: freegames.fetch_epic(ctx.http, ctx.settings.epic_country, now),
+                lambda: freegames.fetch_epic(ctx.http, ctx.settings.epic_feed_country, now),
             )
 
         async def gamerpower() -> list[freegames.FreeGame]:

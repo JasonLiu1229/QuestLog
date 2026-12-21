@@ -21,8 +21,14 @@ def no_real_keyring(monkeypatch):
 
 
 @pytest.fixture
-def settings() -> Settings:
-    return Settings(_env_file=None, twitch_client_id="cid", twitch_client_secret="secret")
+def settings(tmp_path) -> Settings:
+    return Settings(
+        _env_file=None,
+        twitch_client_id="cid",
+        twitch_client_secret="secret",
+        questlog_country="be",
+        questlog_db_path=tmp_path / "questlog.db",
+    )
 
 
 @pytest.fixture

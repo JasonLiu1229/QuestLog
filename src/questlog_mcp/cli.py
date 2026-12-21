@@ -170,13 +170,40 @@ async def run_check() -> int:
             return detail
 
         async def epic() -> str:
-            games = await freegames.fetch_epic(ctx.http, settings.epic_country, ctx.clock())
+            games = await freegames.fetch_epic(ctx.http, settings.epic_feed_country, ctx.clock())
             now = [g.title for g in games if g.status == "now"]
             soon = [g.title for g in games if g.status == "upcoming"]
             return f"free now: {', '.join(now) or 'none'}; upcoming: {', '.join(soon) or 'none'}"
 
         await step("GamerPower", gp())
         await step("Epic Games Store", epic())
+
+        if "library" in enabled:
+            from .prices import money
+
+            async def cheapshark() -> str:
+                match = await ctx.prices().find("Hades")
+                if not match:
+                    return "reachable, but no result for 'Hades'"
+                game = (await ctx.prices().games([str(match["gameID"])])).get(str(match["gameID"]))
+                best = game.best if game else None
+                return f"Hades best deal {money(best.price, 'USD')} at {best.store}" if best else "Hades: no deals"
+
+            async def steam() -> str:
+                price = (await ctx.prices().steam_prices([1145360])).get(1145360)
+                if not price:
+                    return f"reachable, but no Hades price for {settings.country}"
+                return f"Hades costs {price.final_text} in {settings.country}"
+
+            async def database() -> str:
+                db = ctx.db()
+                return (f"{len(db.wishlist())} games on your wishlist, {len(db.log_entries())} in your "
+                        f"game log ({settings.db_path})")
+
+            print(f"\nLibrary: country {settings.country}, currency {settings.currency or 'unknown'}")
+            await step("CheapShark", cheapshark())
+            await step("Steam", steam())
+            await step("Database", database())
     finally:
         await ctx.aclose()
 

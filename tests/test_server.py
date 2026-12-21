@@ -27,8 +27,21 @@ def text_of(result) -> str:
 async def test_tools_listed_and_read_only(ctx):
     mcp = build_server(ctx.settings, ctx)
     tools = {t.name: t for t in await mcp.list_tools()}
-    assert set(tools) == {"search_game", "get_upcoming_games", "get_free_games", "find_similar_games"}
-    assert all(t.annotations.read_only_hint for t in tools.values())
+    assert set(tools) == {
+        "search_game", "get_upcoming_games", "get_free_games", "find_similar_games",
+        "manage_wishlist", "check_wishlist_deals", "get_price",
+        "log_game", "get_taste_profile", "recommend_games",
+    }
+    writers = {n for n, t in tools.items() if not t.annotations.read_only_hint}
+    assert writers == {"manage_wishlist", "log_game"}
+    assert all(tools[n].annotations.destructive_hint is False for n in writers)
+
+
+async def test_core_only_hides_library_tools(settings):
+    from questlog_mcp.cache import TTLCache
+    s = settings.model_copy(update={"questlog_modules": "core"})
+    tools = await build_server(s, AppContext(s, TTLCache())).list_tools()
+    assert "manage_wishlist" not in {t.name for t in tools}
 
 
 @respx.mock
