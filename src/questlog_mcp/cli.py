@@ -2,8 +2,9 @@
 
     questlog-mcp                 run the MCP server (what Claude starts)
     questlog-mcp setup           store your Twitch/IGDB credentials in the OS keyring
+    questlog-mcp setup steam     store your Steam Web API key and Steam ID
     questlog-mcp setup --show    show which credentials are stored (masked)
-    questlog-mcp setup --reset   remove them from the keyring
+    questlog-mcp setup --reset   remove them from the keyring (add twitch/steam for just one)
     questlog-mcp check           test every data source live
 """
 
@@ -19,6 +20,7 @@ from .config import Settings
 from .context import AppContext
 from .credentials import (
     SECRETS,
+    SERVICES,
     delete_secret,
     get_secret,
     keyring_available,
@@ -37,6 +39,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--version", action="version", version=f"questlog-mcp {__version__}")
     sub = parser.add_subparsers(dest="command")
     setup = sub.add_parser("setup", help="store credentials in the OS keyring")
+    setup.add_argument("service", nargs="?", choices=sorted(SERVICES), help="twitch (default) or steam")
     group = setup.add_mutually_exclusive_group()
     group.add_argument("--show", action="store_true", help="show stored credentials (masked)")
     group.add_argument("--reset", action="store_true", help="remove stored credentials")
@@ -44,7 +47,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     if args.command == "setup":
-        sys.exit(run_setup(show=args.show, reset=args.reset))
+        sys.exit(run_setup(args.service, show=args.show, reset=args.reset))
     if args.command == "check":
         sys.exit(asyncio.run(run_check()))
     run_server()
@@ -60,26 +63,31 @@ def run_server() -> None:
 
 # ---------- setup ----------
 
-def run_setup(*, show: bool = False, reset: bool = False) -> int:
+def run_setup(service: str | None = None, *, show: bool = False, reset: bool = False) -> int:
     settings = Settings()
 
     if show:
         for name, label in SECRETS.items():
             value, source = get_secret(name, settings)
-            print(f"{label}: {mask(value)}  [{source}]")
+            shown = value if name == "steam_id" and value else mask(value)  # a Steam ID isn't secret
+            print(f"{label}: {shown}  [{source}]")
         return 0
 
     if reset:
-        for name, label in SECRETS.items():
+        names = SERVICES[service] if service else tuple(SECRETS)
+        for name in names:
             removed = delete_secret(name)
-            print(f"{label}: {'removed from keyring' if removed else 'was not in keyring'}")
+            print(f"{SECRETS[name]}: {'removed from keyring' if removed else 'was not in keyring'}")
         print("Values in .env (if any) are untouched.")
         return 0
 
     if not keyring_available():
         print("No secure credential store was found on this system.")
-        print("Put TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET in the .env file instead (see .env.example).")
+        print("Put the keys in the .env file instead (see .env.example).")
         return 1
+
+    if service == "steam":
+        return _setup_steam(settings)
 
     print("QuestLog setup: IGDB credentials (free, via a Twitch developer app)\n")
     print(f"  1. Sign in at {TWITCH_CONSOLE} (your Twitch account needs two-factor authentication).")
@@ -110,6 +118,68 @@ def run_setup(*, show: bool = False, reset: bool = False) -> int:
         print("Note: .env also has Twitch values. The keyring wins; you can delete them from .env.")
     print("Restart Claude so the server picks up the new credentials.")
     return 0
+
+
+STEAM_STEPS = """QuestLog setup: Steam (optional, imports your library, playtime and wishlist)
+
+  1. Get a Steam Web API key at https://steamcommunity.com/dev/apikey
+     Domain name: anything, e.g. localhost. Your Steam account must have spent at least $5
+     (Steam's rule for API keys).
+  2. Make your game details public, or Steam returns nothing, even to your own key:
+     Steam profile -> Edit Profile -> Privacy Settings -> 'My profile': Public and
+     'Game details': Public. Leave 'Always keep my total playtime private' unchecked.
+  3. Your Steam ID: paste your profile URL, e.g. https://steamcommunity.com/id/yourname
+     or https://steamcommunity.com/profiles/7656119...
+
+Full guide: docs/steam-setup.md
+"""
+
+
+def _setup_steam(settings: Settings) -> int:
+    print(STEAM_STEPS)
+    current_key, _ = get_secret("steam_api_key", settings)
+    key = getpass.getpass(
+        f"Steam Web API key (input hidden{', Enter to keep the stored one' if current_key else ''}): "
+    ).strip() or (current_key or "")
+    profile = input("Steam profile URL or ID: ").strip()
+    if not key or not profile:
+        print("Both are needed. Nothing was saved.")
+        return 1
+
+    print("Checking them with Steam...")
+    try:
+        steam_id, games, warning = asyncio.run(_validate_steam(key, profile, settings))
+    except Exception as exc:
+        print(f"That didn't work: {exc}\nNothing was saved.")
+        return 1
+
+    set_secret("steam_api_key", key)
+    set_secret("steam_id", steam_id)
+    print(f"Saved to the OS keyring ({keyring_backend_name()}). Steam ID: {steam_id}")
+    if warning:
+        print(f"\nAlmost there: {warning}")
+    else:
+        print(f"Works: Steam shows {games} games in your library.")
+    print("Turn on the module with QUESTLOG_MODULES=...,steam in .env, then restart Claude and ask")
+    print("it to 'sync my Steam library'.")
+    return 0
+
+
+async def _validate_steam(key: str, profile: str, settings: Settings) -> tuple[str, int, str | None]:
+    """Returns (steam id, number of games, warning). Raises if the key itself is wrong."""
+    from .errors import ConfigError, QuestLogError
+    from .steam import SteamClient
+
+    async with make_client(settings.http_timeout) as http:
+        steam = SteamClient(http, TTLCache(), key, None)
+        steam.steam_id = await steam.resolve_steam_id(profile)
+        try:
+            games = await steam.owned_games()
+        except ConfigError:
+            raise
+        except QuestLogError as exc:  # key works, profile is private
+            return steam.steam_id, 0, str(exc)
+        return steam.steam_id, len(games), None
 
 
 async def _validate(client_id: str, secret: str, settings: Settings) -> str:
@@ -204,6 +274,18 @@ async def run_check() -> int:
             await step("CheapShark", cheapshark())
             await step("Steam", steam())
             await step("Database", database())
+
+        if "steam" in enabled:
+            async def steam_check() -> str:
+                games = await ctx.steam().owned_games()
+                try:
+                    wishlist = f", {len(await ctx.steam().wishlist())} on your wishlist"
+                except Exception as exc:
+                    wishlist = f"; wishlist: {exc}"
+                return f"{len(games)} games in your library{wishlist}"
+
+            print()
+            await step("Steam", steam_check())
     finally:
         await ctx.aclose()
 

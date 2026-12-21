@@ -22,6 +22,8 @@ Status = Literal["loved", "liked", "played", "disliked", "dropped", "playing", "
 MAX_CANDIDATES = 400
 DISCOVER_PER_QUERY = 40
 MIN_RATINGS_FOR_DISCOVERED = 20
+MAX_PICKS_PER_SOURCE = 2  # so one game's similar-games list can't fill the whole list
+UNRATED_PENALTY = 1.0  # games almost nobody has rated are usually obscure
 MAX_LIST_PER_STATUS = 15
 STATUS_LABELS = {
     "loved": "Loved", "liked": "Liked", "playing": "Playing now", "backlog": "Backlog (own, not played)",
@@ -55,6 +57,11 @@ async def cached_meta(ctx: AppContext, igdb_ids: list[int]) -> tuple[dict[int, d
         return ctx.db().get_meta(igdb_ids, max_age_days=36500), str(exc)
 
 
+# DLC, bundles, mods, seasons, packs and updates aren't "the game": never log one of
+# these for a plain title (only when the user types its exact name).
+NOT_A_GAME = {1: "DLC", 3: "bundle", 5: "mod", 7: "season", 13: "pack", 14: "update"}
+
+
 def pick_igdb_match(query: str, results: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Best IGDB result for a typed title. 'Doom (2016)' prefers the 2016 game."""
     year = None
@@ -62,6 +69,10 @@ def pick_igdb_match(query: str, results: list[dict[str, Any]]) -> dict[str, Any]
     if m:
         year, query = int(m.group(1)), query[: m.start()].strip()
     wanted = normalize(query)
+    results = [
+        g for g in results
+        if g.get("game_type", 0) not in NOT_A_GAME or normalize(g.get("name", "")) == wanted
+    ]
 
     def release_year(g: dict[str, Any]) -> int | None:
         ts = g.get("first_release_date")
@@ -76,8 +87,22 @@ def pick_igdb_match(query: str, results: list[dict[str, Any]]) -> dict[str, Any]
     return min(results, key=rank) if results else None
 
 
-def profile_from_log(entries: list[LogEntry], metas: dict[int, dict[str, Any]]) -> taste.Profile:
-    return taste.build_profile([(e.status, metas.get(e.igdb_id) if e.igdb_id else None) for e in entries])
+def steam_metas_for(ctx: AppContext, entries: list[LogEntry]) -> dict[int, dict[str, Any]]:
+    """Steam store details for logged games IGDB doesn't know (saved by the Steam import)."""
+    return ctx.db().get_steam_meta([e.steam_appid for e in entries if e.steam_appid], max_age_days=36500)
+
+
+def meta_for(e: LogEntry, metas: dict[int, dict[str, Any]], steam_metas: dict[int, dict[str, Any]]) -> dict[str, Any] | None:
+    """IGDB details if we have them, otherwise Steam's genres and categories."""
+    return (metas.get(e.igdb_id) if e.igdb_id else None) or (
+        steam_metas.get(e.steam_appid) if e.steam_appid else None
+    )
+
+
+def profile_from_log(
+    entries: list[LogEntry], metas: dict[int, dict[str, Any]], steam_metas: dict[int, dict[str, Any]] | None = None
+) -> taste.Profile:
+    return taste.build_profile([(e.status, meta_for(e, metas, steam_metas or {})) for e in entries])
 
 
 def year_of(meta: dict[str, Any]) -> str:
@@ -153,7 +178,22 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             results = await igdb.search(re.sub(r"\s*\(\d{4}\)\s*$", "", query), 10)
             game = pick_igdb_match(query, results)
             if not game:
-                lines.append(f"Not found on IGDB: '{query}'. Check the spelling, or try search_game.")
+                extras = [g["name"] for g in results if g.get("game_type") in NOT_A_GAME][:3]
+                if extras:
+                    lines.append(
+                        f"'{query}': IGDB only returned DLC, bundles or seasons ({', '.join(extras)}). "
+                        "The game may be listed under another name: try search_game and log that exact title."
+                    )
+                    continue
+                # Not on IGDB (many small indie games aren't): save it by name anyway.
+                title = re.sub(r"\s*\(\d{4}\)\s*$", "", query)
+                gid = db.upsert_game(title)
+                old = db.set_log(gid, status, note=note)
+                lines.append(
+                    f"{title}: {status}" + (f" (was {old})" if old and old != status else "")
+                    + " - not on IGDB, saved by name. It's in your log but can't shape your taste profile "
+                    "until its genres are known. If the name has a typo, remove it and log it again."
+                )
                 continue
             gid = db.upsert_game(game["name"], igdb_id=game["id"])
             old = db.set_log(gid, status, note=note)
@@ -193,10 +233,12 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
                 "liked or disliked (log_game), e.g. 'I loved Hades and Celeste, I disliked Dark Souls'."
             )
         metas, problem = await cached_meta(ctx, [e.igdb_id for e in entries if e.igdb_id])
-        profile = profile_from_log(entries, metas)
+        steam_metas = steam_metas_for(ctx, entries)
+        profile = profile_from_log(entries, metas, steam_metas)
 
         counts = ", ".join(f"{n} {s}" for s, n in profile.status_counts.most_common())
         lines = [f"Taste profile from {len(entries)} games ({counts}):"]
+        no_details = [e.title for e in entries if not meta_for(e, metas, steam_metas)]
         likes = profile.top(positive=True, limit=10)
         dislikes = profile.top(positive=False, limit=6)
         if likes:
@@ -213,6 +255,10 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
                 more = f" (+{len(titles) - MAX_LIST_PER_STATUS} more)" if len(titles) > MAX_LIST_PER_STATUS else ""
                 lines.append(f"{STATUS_LABELS[status]}: {', '.join(titles[:MAX_LIST_PER_STATUS])}{more}")
 
+        if no_details:
+            lines.append(
+                f"Without genre details (not on IGDB, so not in the profile yet): {', '.join(no_details[:10])}"
+            )
         if profile.positive_games < 3 or not profile.status_counts["disliked"] + profile.status_counts["dropped"]:
             lines.append("Tip: log a few more games, including ones you didn't like, for sharper recommendations.")
         if problem:
@@ -242,8 +288,9 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
                 "e.g. 'I loved Hades and Hollow Knight, I liked Celeste'."
             )
         logged_ids = {e.igdb_id for e in entries if e.igdb_id}
+        logged_titles = {title_key(e.title) for e in entries}  # also catches games saved by name only
         metas = await ensure_meta(ctx, list(logged_ids))
-        profile = profile_from_log(entries, metas)
+        profile = profile_from_log(entries, metas, steam_metas_for(ctx, entries))
         mood_obj = await parse_mood_for(ctx, mood)
         genre_f = await igdb.resolve_genre(genre) if genre and genre.strip() else None
         platform_f = await igdb.resolve_platform(platform) if platform and platform.strip() else None
@@ -284,10 +331,10 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
         cmetas = await ensure_meta(ctx, candidate_ids)
         wishlist = db.wishlist_keys()
 
-        scored: list[tuple[float, dict[str, Any], taste.TasteMatch, list[str]]] = []
+        scored: list[tuple[float, dict[str, Any], str, list[str]]] = []
         for cid in candidate_ids:
             m = cmetas.get(cid)
-            if not m or m.get("game_type", 0) not in MAIN_GAME_TYPES:
+            if not m or m.get("game_type", 0) not in MAIN_GAME_TYPES or title_key(m["name"]) in logged_titles:
                 continue
             released = isinstance(m.get("first_release_date"), int | float) and m["first_release_date"] <= now.timestamp()
             if not released and not include_unreleased:
@@ -302,9 +349,12 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             mscore, mreasons = taste.mood_score(m, mood_obj)
             similar_bonus = sum(taste.STATUS_WEIGHTS[s] for _, s in sources.get(cid, []))
             score = tm.score + similar_bonus - 2.0 * len(warnings.get(cid, [])) + 0.6 * taste.quality(m) + mscore
+            if not m.get("rating") or (m.get("rating_count") or 0) < 3:
+                score -= UNRATED_PENALTY
             reasons = []
-            if cid in sources:
-                srcs = sources[cid]
+            srcs = sorted(sources.get(cid, []), key=lambda s: -taste.STATUS_WEIGHTS[s[1]])
+            primary = srcs[0][0] if srcs else "discovered"
+            if srcs:
                 reasons.append("similar to " + ", ".join(f"{t} ({s})" for t, s in srcs[:3]))
             if tm.likes:
                 reasons.append("you like " + ", ".join(tm.likes))
@@ -315,10 +365,10 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
                 reasons.append("careful: has " + ", ".join(tm.dislikes) + ", which you tend to dislike")
             if title_key(m["name"]) in wishlist:
                 reasons.append("already on your wishlist")
-            scored.append((score, m, tm, reasons))
+            scored.append((score, m, primary, reasons))
 
         scored.sort(key=lambda x: -x[0])
-        picks = scored[:limit]
+        picks = diverse(scored, limit)
         if not picks:
             return "No new games matched. Try without the genre/platform filter, or log more games you like."
 
@@ -340,6 +390,22 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             lines.append(f"Note: {note}")
         lines.append("Explain the picks with these reasons. The user can log_game what they've already played to refine this.")
         return "\n".join(lines)
+
+
+def diverse(scored: list[tuple[float, dict[str, Any], str, list[str]]], limit: int) -> list[tuple[float, dict[str, Any], str, list[str]]]:
+    """Best first, but at most MAX_PICKS_PER_SOURCE picks that came from the same liked game.
+    If that leaves the list short, the skipped ones fill it up."""
+    picks, skipped, per_source = [], [], {}
+    for item in scored:
+        source = item[2]
+        if source != "discovered" and per_source.get(source, 0) >= MAX_PICKS_PER_SOURCE:
+            skipped.append(item)
+            continue
+        per_source[source] = per_source.get(source, 0) + 1
+        picks.append(item)
+        if len(picks) == limit:
+            return picks
+    return picks + skipped[: limit - len(picks)]
 
 
 def _has(meta: dict[str, Any], f: Filter) -> bool:

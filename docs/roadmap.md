@@ -10,16 +10,13 @@ What's built, what's planned next, and ideas that are still to be decided.
 | v0.1.1 | Clean free-game titles, direct claim links, "how to claim" steps, warning that key giveaways can run out |
 | v0.2 | `library` module: local wishlist with target prices, wishlist deals, "is this a good price?" (Steam + CheapShark) |
 | v0.3 | `taste` module: game log, taste profile, recommendations. `backlog` module: "what should I play tonight?" |
+| v0.3.1 | Fixes from the first live test: exact titles found even when IGDB's search buries them, bundles/seasons/DLC never logged as the game, at most 2 recommendations per liked game, unrated games ranked lower, a real "party" mood |
+| v0.3.2 | Games not on IGDB are saved by name instead of refused. "Playing" counts as much as "liked" in your profile |
+| v0.4 | `steam` module: import your Steam library with playtime and your Steam wishlist, link games to IGDB by Steam app id, Steam genres for games IGDB doesn't know. `setup steam` command |
 
 ## Planned
 
-### v0.4: Steam module (optional, recommended)
-
-- Import your Steam library with playtime, so the game log fills itself instead of you typing it in.
-  Lots of hours could count as "liked", owned but never played as "backlog".
-- Sync your Steam wishlist into the QuestLog wishlist.
-- Needs a free Steam Web API key and a public Steam profile (game details set to public).
-- Optional module, turned on with `QUESTLOG_MODULES=...,steam`.
+Nothing scheduled yet. Pick the next build from "To be decided" below.
 
 ## To be decided
 
@@ -65,5 +62,9 @@ Tell QuestLog what you like directly: "I love roguelikes and metroidvanias, I ha
 - **"Not" in moods:** "something not scary" currently reads as "scary". Understand negation.
 - **One game, one entry:** a game added to the wishlist (CheapShark title) and logged later (IGDB
   title) can end up as two entries when the titles differ slightly. Link them by Steam app id.
+- **Two recommendation requests at once:** in the first live test, two `recommend_games` calls sent at
+  the same time both returned nothing, while one at a time works. Find out why.
+- **Ports vs. main entries:** "Minecraft" matches IGDB's 2016 console/Bedrock entry (a port) instead of
+  Minecraft: Java Edition, which has much richer data. Prefer the main entry when both exist.
 - **Publish to PyPI** as `questlog-mcp` (the name was free in December 2026), so others can install
   it with `uvx questlog-mcp`. Check each data source's terms for public use first.

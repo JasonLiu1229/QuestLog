@@ -1,7 +1,7 @@
 """Taste profile and scoring. Pure functions: no network, no database.
 
 How it works, in short:
-- Every game you log has a weight: loved +3, liked +2, playing +1, played +0.5,
+- Every game you log has a weight: loved +3, liked +2, playing +2, played +0.5,
   dropped -1, disliked -3. Backlog games count 0: owning a game isn't liking it.
 - Each game's genres, themes, keywords, game modes and perspectives add that weight to the
   tag. The result is your profile: tags you like have positive scores, tags you dislike negative.
@@ -18,7 +18,7 @@ from typing import Any
 STATUS_WEIGHTS: dict[str, float] = {
     "loved": 3.0,
     "liked": 2.0,
-    "playing": 1.0,
+    "playing": 2.0,  # still playing it: as strong a signal as "liked"
     "played": 0.5,
     "backlog": 0.0,
     "dropped": -1.0,
@@ -159,7 +159,11 @@ _STORY = {"want": {("genres", "Adventure"), ("genres", "Role-playing (RPG)"), ("
 _SCARY = {"want": {("themes", "Horror"), ("themes", "Survival"), ("themes", "Thriller")}}
 _THINKY = {"want": {("genres", "Puzzle"), ("genres", "Strategy"), ("genres", "Turn-based strategy (TBS)"),
                     ("genres", "Real Time Strategy (RTS)"), ("genres", "Tactical")}}
-_COOP = {"want": {("modes", "Co-operative"), ("modes", "Multiplayer"), ("modes", "Split screen")}}
+# Plain "Multiplayer" is left out of co-op and party moods: almost every shooter has it,
+# so it would make every shooter look like a party game.
+_COOP = {"want": {("modes", "Co-operative"), ("modes", "Split screen")}}
+_PARTY = {"want": {("themes", "Party"), ("themes", "Comedy"), ("modes", "Split screen"),
+                   ("modes", "Co-operative"), ("genres", "Puzzle")}}
 _COMPETITIVE = {"want": {("modes", "Multiplayer"), ("modes", "Battle Royale"), ("genres", "Fighting"),
                          ("genres", "MOBA"), ("genres", "Sport")}}
 _SOLO = {"want": {("modes", "Single player")}}
@@ -176,7 +180,8 @@ MOODS: dict[str, dict[str, Any]] = {
     "coop": _COOP, "co-op": _COOP, "cooperative": _COOP, "friends": _COOP, "together": _COOP,
     "multiplayer": _COMPETITIVE, "competitive": _COMPETITIVE, "pvp": _COMPETITIVE,
     "solo": _SOLO, "singleplayer": _SOLO, "alone": _SOLO,
-    "funny": _FUNNY, "silly": _FUNNY, "party": _FUNNY,
+    "funny": _FUNNY, "silly": _FUNNY,
+    "party": _PARTY, "partygame": _PARTY, "partygames": _PARTY, "couch": _PARTY, "chaotic": _PARTY,
     "explore": _EXPLORE, "exploring": _EXPLORE, "exploration": _EXPLORE, "openworld": _EXPLORE,
 }
 LENGTH_WORDS = {"short": "short", "quick": "short", "small": "short", "long": "long", "epic": "long", "big": "long"}
@@ -223,9 +228,12 @@ def mood_score(meta: dict[str, Any], mood: Mood) -> tuple[float, list[str]]:
     if mood.empty or not meta:
         return 0.0, []
     tags = set(tags_of(meta))
-    hits = sorted(n for f, n in tags & mood.want)
+    hit_tags = tags & mood.want
+    hits = sorted(n for f, n in hit_tags)
     bad = sorted(n for f, n in tags & mood.avoid)
-    score = min(3.0, 1.5 * len(hits)) - 2.0 * len(bad)
+    # A matching genre or theme says more about a game's feel than a game mode does.
+    weight = sum(1.0 if f == "modes" else 1.5 for f, _ in hit_tags)
+    score = min(4.0, weight) - 2.0 * len(bad)
     reasons = []
     if hits:
         reasons.append("fits your mood (" + ", ".join(hits[:3]) + ")")

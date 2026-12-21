@@ -15,9 +15,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # Modules that exist in this version. "core" is always on.
-AVAILABLE_MODULES: tuple[str, ...] = ("core", "library", "taste", "backlog")
+AVAILABLE_MODULES: tuple[str, ...] = ("core", "library", "taste", "backlog", "steam")
 # Modules on the roadmap, so a config that names them gets a friendly warning.
-PLANNED_MODULES: tuple[str, ...] = ("steam",)
+PLANNED_MODULES: tuple[str, ...] = ()
 
 EURO_COUNTRIES = {
     "AT", "BE", "CY", "DE", "EE", "ES", "FI", "FR", "GR", "HR", "IE", "IT",
@@ -49,6 +49,11 @@ class Settings(BaseSettings):
 
     twitch_client_id: str | None = None
     twitch_client_secret: SecretStr | None = None
+    steam_api_key: SecretStr | None = None
+    steam_id: str | None = None
+
+    # Steam import: games with at least this many hours count as "liked".
+    questlog_steam_liked_hours: float = Field(default=20.0, gt=0, le=10_000)
 
     # Comma-separated list, e.g. "core,library,taste,backlog". Core is always enabled.
     questlog_modules: str = "core,library,taste"

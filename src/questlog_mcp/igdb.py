@@ -302,12 +302,26 @@ class IGDBClient:
     # ---------- features ----------
 
     async def search(self, name: str, limit: int) -> list[dict[str, Any]]:
-        body = (
-            f"search {quote(name)}; fields {LIST_FIELDS},game_type; limit {limit};"
-        )
-        return await self._cache.get_or_set(
-            f"search:{normalize(name)}:{limit}", HOUR, lambda: self.query("games", body)
-        )
+        """IGDB's title search, plus games whose name is exactly this title.
+
+        IGDB's ranking can bury an exact title under similar ones (searching
+        "Escape the Backrooms" returns ten other Backrooms games first), so exact
+        matches are looked up separately and put first.
+        """
+
+        async def fetch() -> list[dict[str, Any]]:
+            fields = f"fields {LIST_FIELDS},game_type"
+            results = await self.query("games", f"search {quote(name)}; {fields}; limit {limit};")
+            wanted = normalize(name)
+            if not any(normalize(g.get("name", "")) == wanted for g in results):
+                exact = await self.query(
+                    "games", f"{fields}; where name ~ {quote(name)}; sort total_rating_count desc; limit 5;"
+                )
+                seen = {g["id"] for g in exact}
+                results = exact + [g for g in results if g["id"] not in seen]
+            return results
+
+        return await self._cache.get_or_set(f"search:{normalize(name)}:{limit}", HOUR, fetch)
 
     async def upcoming(
         self,
@@ -459,6 +473,27 @@ class IGDBClient:
                     return Filter(field, item["id"], item["name"])
         return None
 
+
+    async def steam_to_igdb(self, appids: list[int]) -> dict[int, int]:
+        """Steam app id -> IGDB game id, via IGDB's links to store pages (Steam = source 1)."""
+        out: dict[int, int] = {}
+        ids = [a for a in dict.fromkeys(appids) if a]
+        for start in range(0, len(ids), ID_BATCH):
+            chunk = ",".join(f'"{a}"' for a in ids[start : start + ID_BATCH])
+            try:
+                rows = await self.query(
+                    "external_games",
+                    f"fields game,uid; where external_game_source = 1 & uid = ({chunk}); limit 500;",
+                )
+            except UpstreamError:  # older field name, kept by IGDB for compatibility
+                rows = await self.query(
+                    "external_games", f"fields game,uid; where category = 1 & uid = ({chunk}); limit 500;"
+                )
+            for r in rows:
+                uid, game = r.get("uid"), r.get("game")
+                if str(uid or "").isdigit() and isinstance(game, int):
+                    out.setdefault(int(uid), game)
+        return out
 
     async def genre_and_theme_names(self) -> tuple[list[str], list[str]]:
         genres = await self._reference("genres", "name,slug")

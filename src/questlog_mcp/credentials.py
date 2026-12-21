@@ -16,6 +16,13 @@ SERVICE = "questlog-mcp"
 SECRETS: dict[str, str] = {
     "twitch_client_id": "Twitch Client ID",
     "twitch_client_secret": "Twitch Client Secret",
+    "steam_api_key": "Steam Web API key",
+    "steam_id": "Steam ID",
+}
+# Which secrets belong to which `questlog-mcp setup <service>`
+SERVICES: dict[str, tuple[str, ...]] = {
+    "twitch": ("twitch_client_id", "twitch_client_secret"),
+    "steam": ("steam_api_key", "steam_id"),
 }
 
 

@@ -71,7 +71,19 @@ GAMES = {g["id"]: g for g in [
          themes=("Action", "Fantasy", "Open world"), rating=94, count=2000),
     game(30, "Doom", 1993, genres=("Shooter",), themes=("Action", "Horror"), rating=88, count=500),
     game(31, "Doom", 2016, genres=("Shooter",), themes=("Action", "Horror"), rating=86, count=900),
+    game(40, "Escape the Backrooms", 2025, genres=("Adventure", "Indie"), themes=("Horror",), rating=75, count=60),
+    game(41, "Backrooms: Escape Together", 2026, genres=("Adventure", "Indie"), themes=("Horror",), rating=None, count=0),
+    game(50, "Overwatch 2: Invasion Bundle", 2023, genres=(), themes=("Action",), game_type=13),
+    game(51, "Overwatch 2: Season 15", 2025, genres=("Shooter",), game_type=7),
+    game(60, "Terraria", 2011, genres=("Platform", "Role-playing (RPG)", "Indie"), themes=("Action", "Fantasy", "Survival"),
+         rating=88, count=1500),
+    game(61, "Counter-Strike 2", 2023, genres=("Shooter", "Tactical"), themes=("Action", "Warfare"),
+         modes=("Multiplayer",), rating=69, count=381),
 ]}
+# Steam app id -> IGDB id, as IGDB's external_games would answer
+STEAM_TO_IGDB = {105600: 60, 730: 61, 413150: 21, 588650: 10, 1145360: 1}
+# IGDB's title search buries these exact titles (as it really does for Escape the Backrooms).
+BURIED_IN_SEARCH = {40}
 HOURS = {1: 22, 2: 9, 10: 25, 11: 30, 13: 10, 20: 3, 21: 4, 22: 52}
 REF = {
     "genres": [{"id": i, "name": n, "slug": normalize(n)} for i, n in enumerate(
@@ -93,6 +105,10 @@ class FakeIGDB:
         self.bodies.append((endpoint, body))
         if endpoint in REF:
             return httpx.Response(200, json=REF[endpoint])
+        if endpoint == "external_games":
+            uids = [int(u) for u in re.findall(r'"(\d+)"', body)]
+            return httpx.Response(200, json=[{"id": 9000 + u % 1000, "game": STEAM_TO_IGDB[u], "uid": str(u)}
+                                             for u in uids if u in STEAM_TO_IGDB])
         if endpoint == "keywords":
             return httpx.Response(200, json=[{"id": 900, "name": "roguelike"}] if "roguelike" in body else [])
         ids = [int(x) for x in re.search(r"= \(([\d,]+)\)", body).group(1).split(",")] if "= (" in body else []
@@ -102,7 +118,13 @@ class FakeIGDB:
                 for i in ids if i in HOURS])
         if body.startswith("search"):
             q = normalize(re.search(r'search "([^"]*)"', body).group(1))
-            return httpx.Response(200, json=[g for g in GAMES.values() if q in normalize(g["name"])])
+            found = [g for g in GAMES.values() if q in normalize(g["name"]) and g["id"] not in BURIED_IN_SEARCH]
+            if q == normalize("Escape the Backrooms"):
+                found = [GAMES[41]]
+            return httpx.Response(200, json=found)
+        if "where name ~" in body:
+            q = normalize(re.search(r'where name ~ "([^"]*)"', body).group(1))
+            return httpx.Response(200, json=[g for g in GAMES.values() if normalize(g["name"]) == q])
         if body.startswith("fields id;"):  # discovery
             return httpx.Response(200, json=[{"id": 11}, {"id": 20}, {"id": 22}, {"id": 1}])
         if "where id = (" in body:
@@ -115,6 +137,7 @@ def fake_igdb():
     with respx.mock(assert_all_called=False) as router:
         router.post(TOKEN_URL).mock(return_value=httpx.Response(200, json=token_response()))
         fake = FakeIGDB()
+        fake.router = router  # other tests add their own routes (e.g. Steam) to the same mock
         router.post(url__startswith=API_URL).mock(side_effect=fake)
         yield fake
 
@@ -149,6 +172,7 @@ def test_profile_weights_likes_and_dislikes():
         ("backlog", meta(genres=["Puzzle"])),
     ])
     assert p.scores[("genres", "Indie")] == 5.0
+    assert taste.STATUS_WEIGHTS["playing"] == taste.STATUS_WEIGHTS["liked"]
     assert p.scores[("keywords", "roguelike")] == 2.5  # keywords count half
     assert p.scores[("themes", "Horror")] == -3.0
     assert p.games_with_details == 3 and p.status_counts["backlog"] == 1 and p.positive_games == 2
@@ -196,6 +220,22 @@ def test_parse_mood(text, want, avoid, length, unknown):
     assert m.length == length and m.unknown == unknown
 
 
+def test_party_mood_prefers_party_games_over_shooters():
+    party = taste.parse_mood("party games with friends", [], [])
+    party_game = meta(themes=["Party", "Comedy"], modes=["Co-operative", "Multiplayer"])
+    shooter = meta(genres=["Shooter"], modes=["Co-operative", "Multiplayer"])
+    assert taste.mood_score(party_game, party)[0] > taste.mood_score(shooter, party)[0] + 2
+
+
+def test_diverse_caps_picks_per_source():
+    from questlog_mcp.modules.taste import diverse
+    scored = [(10 - i, {"id": i}, "One-Armed Robber", []) for i in range(5)] + [
+        (3, {"id": 10}, "Terraria", []), (2, {"id": 11}, "discovered", []), (1, {"id": 12}, "discovered", [])]
+    picks = [p[1]["id"] for p in diverse(scored, 5)]
+    assert picks == [0, 1, 10, 11, 12]  # only 2 from One-Armed Robber
+    assert [p[1]["id"] for p in diverse(scored, 7)] == [0, 1, 10, 11, 12, 2, 3]  # skipped ones fill up
+
+
 def test_mood_and_time_fit():
     chill = taste.parse_mood("chill short", [], [])
     cozy = meta(genres=["Puzzle"], themes=["Comedy"], ttb={"normally": 4})
@@ -227,7 +267,7 @@ def test_v02_database_upgrades_and_keeps_wishlist(tmp_path):
     conn.close()
 
     db = Database(path)
-    assert db.version == 2
+    assert db.version == len(MIGRATIONS)
     assert db.wishlist()[0].target_price == 8
     gid = db.upsert_game("Hades", igdb_id=1)
     assert gid == 1  # the wishlist's Hades row got its IGDB id, no duplicate
@@ -291,11 +331,41 @@ async def test_log_game_and_profile(mcp, fake_igdb, ctx):
     assert len(fake_igdb.bodies) == before
 
 
-async def test_log_game_not_found_and_remove(mcp, fake_igdb):
-    out = await call(mcp, "log_game", games=["Zzzz Nonexistent", "Celeste"], status="liked")
-    assert "Not found on IGDB: 'Zzzz Nonexistent'" in out and "Celeste (2018): liked" in out
-    out = await call(mcp, "log_game", games=["celeste", "Hades"], status="liked", remove=True)
-    assert "Removed Celeste from your game log." in out and "'Hades' isn't in your game log." in out
+async def test_log_game_not_on_igdb_is_saved_by_name(mcp, fake_igdb, ctx):
+    out = await call(mcp, "log_game", games=["Dodge Deliveries", "Celeste"], status="liked")
+    assert "Dodge Deliveries: liked - not on IGDB, saved by name." in out and "Celeste (2018): liked" in out
+    assert out.endswith("Your game log: 2 games (2 liked).")
+    (entry,) = [e for e in ctx.db().log_entries() if e.title == "Dodge Deliveries"]
+    assert entry.igdb_id is None
+
+    out = await call(mcp, "get_taste_profile")
+    assert "Liked: Celeste, Dodge Deliveries" in out or "Liked: Dodge Deliveries, Celeste" in out
+    assert "Without genre details (not on IGDB, so not in the profile yet): Dodge Deliveries" in out
+
+    out = await call(mcp, "log_game", games=["dodge deliveries", "Hades"], status="liked", remove=True)
+    assert "Removed Dodge Deliveries from your game log." in out and "'Hades' isn't in your game log." in out
+
+
+async def test_name_only_games_are_not_recommended_back(mcp, fake_igdb, ctx):
+    await call(mcp, "log_game", games=["Hades", "Celeste"], status="loved")
+    db = ctx.db()
+    db.set_log(db.upsert_game("Dead Cells"), "played")  # saved by name, no IGDB id
+    out = await call(mcp, "recommend_games", limit=10)
+    assert "Dead Cells" not in out
+
+
+async def test_log_game_finds_exact_title_igdb_buries(mcp, fake_igdb):
+    out = await call(mcp, "log_game", games=["Escape the Backrooms"], status="liked")
+    assert "Escape the Backrooms (2025): liked" in out and "Escape Together" not in out
+    assert any("where name ~" in b for _, b in fake_igdb.bodies)
+
+
+async def test_log_game_refuses_bundles_and_seasons(mcp, fake_igdb):
+    out = await call(mcp, "log_game", games=["Overwatch 2"], status="liked")
+    assert "IGDB only returned DLC, bundles or seasons" in out
+    assert "Your game log: 0 games" in out
+    out = await call(mcp, "log_game", games=["Overwatch 2: Invasion Bundle"], status="liked")
+    assert "Overwatch 2: Invasion Bundle (2023): liked" in out  # typed exactly: allowed
 
 
 async def test_log_game_picks_year(mcp, fake_igdb):

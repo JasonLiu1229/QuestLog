@@ -15,7 +15,7 @@ from questlog_mcp.http import request_json
 
 def test_core_always_enabled_and_unknown_ignored():
     s = Settings(_env_file=None, questlog_modules="steam, Core ,bogus,steam,library")
-    assert s.module_names() == (["core", "library"], ["steam", "bogus"])
+    assert s.module_names() == (["core", "steam", "library"], ["bogus"])
 
 
 def test_default_modules():

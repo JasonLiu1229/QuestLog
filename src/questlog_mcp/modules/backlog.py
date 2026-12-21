@@ -8,7 +8,16 @@ from pydantic import Field
 from .. import taste
 from ..context import AppContext
 from ._common import READ_ONLY, readable_errors
-from .taste import cached_meta, mood_note, parse_mood_for, profile_from_log, ttb_text, year_of
+from .taste import (
+    cached_meta,
+    meta_for,
+    mood_note,
+    parse_mood_for,
+    profile_from_log,
+    steam_metas_for,
+    ttb_text,
+    year_of,
+)
 
 PLAYING_BONUS = 1.5
 
@@ -34,12 +43,13 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
                 "(log_game with status backlog), e.g. 'my backlog has Hollow Knight and Outer Wilds'."
             )
         metas, problem = await cached_meta(ctx, [e.igdb_id for e in entries if e.igdb_id])
-        profile = profile_from_log(entries, metas)
+        steam_metas = steam_metas_for(ctx, entries)
+        profile = profile_from_log(entries, metas, steam_metas)
         mood_obj = await parse_mood_for(ctx, mood)
 
         scored = []
         for e in candidates:
-            m = metas.get(e.igdb_id) if e.igdb_id else None
+            m = meta_for(e, metas, steam_metas)
             reasons: list[str] = []
             score = 0.0
             if e.status == "playing":
@@ -64,7 +74,7 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
         head = [x for x in (time_text and f"time: {time_text}", mood and f"mood: {mood}") if x]
         lines = [f"From your backlog of {len(candidates)} games" + (f" ({'; '.join(head)})" if head else "") + ":"]
         for n, (_, e, m, reasons) in enumerate(scored[:limit], 1):
-            label = f"{e.title} ({year_of(m)})" if m else e.title
+            label = f"{e.title} ({year_of(m)})" if m and m.get("first_release_date") else e.title
             lines.append(f"{n}. {label}" + (" [playing]" if e.status == "playing" else ""))
             if reasons:
                 lines.append("   Why: " + "; ".join(reasons))

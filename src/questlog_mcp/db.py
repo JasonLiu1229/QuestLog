@@ -55,6 +55,16 @@ MIGRATIONS: list[str] = [
         fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     """,
+    # 3: Steam store details, for games IGDB doesn't know
+    """
+    CREATE INDEX games_steam_appid ON games(steam_appid);
+    CREATE TABLE steam_meta (
+        appid      INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    """,
 ]
 
 STATUSES = ("loved", "liked", "played", "disliked", "dropped", "playing", "backlog")
@@ -82,6 +92,7 @@ class LogEntry:
     game_id: int
     title: str
     igdb_id: int | None
+    steam_appid: int | None
     status: str
     note: str | None
     hours_played: float | None
@@ -142,6 +153,12 @@ class Database:
             row = None
             if igdb_id is not None:
                 row = self.conn.execute("SELECT id, igdb_id FROM games WHERE igdb_id = ?", (igdb_id,)).fetchone()
+            if row is None and steam_appid is not None:
+                row = self.conn.execute(
+                    "SELECT id, igdb_id FROM games WHERE steam_appid = ?", (steam_appid,)
+                ).fetchone()
+                if row is not None and igdb_id is not None and row["igdb_id"] not in (None, igdb_id):
+                    row = None
             if row is None:
                 row = self.conn.execute("SELECT id, igdb_id FROM games WHERE title_key = ?", (key,)).fetchone()
                 if row is not None and igdb_id is not None and row["igdb_id"] not in (None, igdb_id):
@@ -160,8 +177,43 @@ class Database:
             )
             return int(cur.lastrowid)
 
+    def lookup_game(self, title: str, *, igdb_id: int | None = None, steam_appid: int | None = None) -> int | None:
+        """Find a game the same way upsert_game does, without writing (used for previews)."""
+        if igdb_id is not None:
+            row = self.conn.execute("SELECT id FROM games WHERE igdb_id = ?", (igdb_id,)).fetchone()
+            if row:
+                return int(row["id"])
+        if steam_appid is not None:
+            row = self.conn.execute("SELECT id FROM games WHERE steam_appid = ?", (steam_appid,)).fetchone()
+            if row:
+                return int(row["id"])
+        row = self.conn.execute("SELECT id, igdb_id FROM games WHERE title_key = ?", (title_key(title),)).fetchone()
+        if row and (igdb_id is None or row["igdb_id"] in (None, igdb_id)):
+            return int(row["id"])
+        return None
+
+    def link_game(self, game_id: int, *, igdb_id: int | None = None, steam_appid: int | None = None) -> None:
+        """Add missing IGDB / Steam ids to an existing game."""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE games SET igdb_id = COALESCE(igdb_id, ?), steam_appid = COALESCE(steam_appid, ?) WHERE id = ?",
+                (igdb_id, steam_appid, game_id),
+            )
+
     # ---------- game log ----------
 
+    def get_log(self, game_id: int) -> LogEntry | None:
+        for e in self.log_entries():
+            if e.game_id == game_id:
+                return e
+        return None
+
+    def set_hours(self, game_id: int, hours: float) -> None:
+        with self.conn:
+            self.conn.execute(
+                "UPDATE game_log SET hours_played = ?, updated_at = updated_at WHERE game_id = ?",
+                (hours, game_id),
+            )
     def set_log(self, game_id: int, status: str, *, note: str | None = None,
                 hours_played: float | None = None, source: str = "manual") -> str | None:
         """Set a game's status. Returns the previous status, if any."""
@@ -187,7 +239,7 @@ class Database:
             return self.conn.execute("DELETE FROM game_log WHERE game_id = ?", (game_id,)).rowcount > 0
 
     def log_entries(self, statuses: tuple[str, ...] | None = None) -> list[LogEntry]:
-        sql = """SELECT g.id AS game_id, g.title, g.igdb_id, l.status, l.note, l.hours_played,
+        sql = """SELECT g.id AS game_id, g.title, g.igdb_id, g.steam_appid, l.status, l.note, l.hours_played,
                         l.source, l.updated_at
                  FROM game_log l JOIN games g ON g.id = l.game_id"""
         args: tuple[Any, ...] = ()
@@ -234,6 +286,35 @@ class Database:
                        fetched_at = datetime('now')""",
                 [(m["id"], m["name"], json.dumps(m, separators=(",", ":"))) for m in metas],
             )
+
+    def get_steam_meta(self, appids: list[int], max_age_days: int = 90) -> dict[int, dict[str, Any]]:
+        ids = [a for a in dict.fromkeys(appids) if a]
+        out: dict[int, dict[str, Any]] = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            rows = self.conn.execute(
+                f"SELECT appid, data FROM steam_meta WHERE appid IN ({','.join('?' * len(chunk))}) "
+                "AND fetched_at >= datetime('now', ?)",
+                (*chunk, f"-{max_age_days} days"),
+            ).fetchall()
+            for r in rows:
+                out[int(r["appid"])] = json.loads(r["data"])
+        return out
+
+    def save_steam_meta(self, metas: list[dict[str, Any]]) -> None:
+        with self.conn:
+            self.conn.executemany(
+                """INSERT INTO steam_meta (appid, name, data) VALUES (?, ?, ?)
+                   ON CONFLICT(appid) DO UPDATE SET name = excluded.name, data = excluded.data,
+                       fetched_at = datetime('now')""",
+                [(m["steam_appid"], m["name"], json.dumps(m, separators=(",", ":"))) for m in metas],
+            )
+
+    def wishlist_appids(self) -> set[int]:
+        rows = self.conn.execute(
+            "SELECT g.steam_appid FROM wishlist w JOIN games g ON g.id = w.game_id WHERE g.steam_appid IS NOT NULL"
+        ).fetchall()
+        return {int(r["steam_appid"]) for r in rows}
 
     def wishlist_keys(self) -> set[str]:
         rows = self.conn.execute(

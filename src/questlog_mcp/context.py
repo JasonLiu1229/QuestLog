@@ -14,6 +14,7 @@ from .errors import ConfigError
 from .http import make_client
 from .igdb import IGDBClient
 from .prices import PriceClient
+from .steam import SteamClient
 
 
 def _utcnow() -> datetime:
@@ -29,6 +30,7 @@ class AppContext:
     _igdb: IGDBClient | None = None
     _prices: PriceClient | None = None
     _db: Database | None = None
+    _steam: SteamClient | None = None
 
     @property
     def http(self) -> httpx.AsyncClient:
@@ -52,6 +54,13 @@ class AppContext:
         if self._prices is None:
             self._prices = PriceClient(self.http, self.cache, self.settings.country)
         return self._prices
+
+    def steam(self) -> SteamClient:
+        if self._steam is None:
+            key, _ = get_secret("steam_api_key", self.settings)
+            steam_id, _ = get_secret("steam_id", self.settings)
+            self._steam = SteamClient(self.http, self.cache, key, steam_id)
+        return self._steam
 
     def db(self) -> Database:
         if self._db is None:

@@ -1,259 +1,253 @@
 # QuestLog
 
-An MCP server for gamers. Ask Claude about upcoming releases, free games you can claim,
-games similar to ones you like, keep a wishlist that tells you when your games are on
-sale, and get recommendations from your own taste. A later version adds Steam import.
+**Your gaming assistant for Claude.** QuestLog is an [MCP server](https://modelcontextprotocol.io)
+that gives Claude live gaming data and a memory of your own taste. Ask in plain language:
 
-## What you can ask (v0.3)
+> *"What free games can I claim right now?"*
+> *"Any good horror games coming out on PC this year?"*
+> *"Is anything on my wishlist on sale?"*
+> *"I loved Terraria and Hades, I hated Genshin Impact. Recommend me something co-op."*
+> *"I have 2 hours tonight and want something chill. What should I play from my backlog?"*
+> *"Sync my Steam library."*
 
-| Ask Claude | Tool |
+It runs on your own computer. Your wishlist and game log stay in a local file, and your API keys
+stay in your system's secure credential store.
+
+## What it can do
+
+| Ask Claude... | What QuestLog does |
 |---|---|
-| "What big games are coming out in the next 3 months?" | `get_upcoming_games` |
-| "Any upcoming horror games on PC?" / "RPGs coming to Switch?" | `get_upcoming_games(genre, platform)` |
-| "What free games can I claim right now?" | `get_free_games` |
-| "Free games on Steam?" / "What's Epic giving away next week?" | `get_free_games(platform)` |
-| "Games like Hades?" | `find_similar_games` |
-| "Which Hades is the new one?" | `search_game` |
-| "Add Hades to my wishlist, tell me when it's under €10" | `manage_wishlist` |
-| "What's on my wishlist?" / "Remove Hades" / "Change the Hades target to €8" | `manage_wishlist` |
-| "Is anything on my wishlist on sale?" | `check_wishlist_deals` |
-| "Is €19.99 a good price for Hollow Knight?" / "Should I buy Hades now or wait?" | `get_price` |
-| "I loved Hades and Celeste, I disliked Dark Souls" / "I own Outer Wilds but haven't played it" | `log_game` |
-| "What kind of games do I like?" / "What's in my backlog?" | `get_taste_profile` |
-| "Recommend me something" / "...a co-op game on Switch" / "...a roguelike" | `recommend_games` |
-| "I have 2 hours tonight, something chill: what should I play?" | `pick_from_backlog` (optional module) |
+| "What big games are coming out?" / "Upcoming RPGs on Switch?" | Lists upcoming releases, most anticipated first, by genre and platform |
+| "What free games can I claim?" / "Free games on Steam?" | Lists games free to keep on Epic, Steam, GOG, itch.io and more, with claim links and end dates, plus next week's Epic freebie |
+| "Games like Hades?" | Finds similar games, with the genres and themes they share |
+| "Add Hades to my wishlist, tell me when it's under €10" | Keeps a local wishlist with optional target prices |
+| "Is anything on my wishlist on sale?" | Shows the Steam price in your currency, the best deal across 30+ PC stores and the all-time low |
+| "Is €19.99 a good price for Hollow Knight?" | Compares today's best price with the all-time low: buy now or wait |
+| "I loved Terraria, disliked Dark Souls, I own Outer Wilds" | Logs games and how you felt about them, building your taste profile |
+| "What kind of games do I like?" | Shows the genres, themes and keywords you like and dislike |
+| "Recommend me something" / "...a party game" / "...a roguelike on PC" | Recommends games you haven't played, with the reasons for each |
+| "I have 2 hours, something chill: what should I play?" | Picks from your backlog by taste, mood and time to finish |
+| "Sync my Steam library and wishlist" | Imports your Steam games with playtime into your game log, and your Steam wishlist |
 
-Times come back in UTC; Claude converts them to your time zone. QuestLog **lists** free
-games with their claim links; you click Claim yourself.
+QuestLog only reads and lists: it never buys or claims anything for you, and never changes
+anything on Steam.
 
-Genres understand IGDB genres (shooter, RPG, platformer, strategy...), themes
-(horror, open world, survival, sci-fi...) and keywords (roguelike, metroidvania...).
+## What you need
+
+- **[Claude Desktop](https://claude.ai/download)** or **Claude Code**
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which also installs the right
+  Python for you (3.13 or newer)
+- **Free Twitch developer keys**, for the game database IGDB. You don't install Twitch, you
+  only need an account. Free games, the wishlist and prices work without them.
+- **Optional: a Steam Web API key**, to import your Steam library and wishlist.
 
 ## Setup
 
-Requires Python 3.13+ (the project pins 3.15) and [uv](https://docs.astral.sh/uv/).
+About 10 minutes, once.
 
-```powershell
-cd C:\Users\jason\Documents\Private\GamersMCP
+### 1. Download and install
+
+```bash
+git clone <this-repository-url> questlog
+cd questlog
 uv sync
 ```
 
-### 1. Get free IGDB credentials (about 5 minutes, once)
+### 2. Get your free IGDB keys
 
-IGDB, the game database, uses Twitch accounts for API access. You don't install Twitch.
+IGDB is the game database behind upcoming games, similar games and recommendations. It uses
+Twitch accounts for API access:
 
-**Full step-by-step guide: [docs/twitch-setup.md](docs/twitch-setup.md)**
+1. Make a Twitch account and turn on **two-factor authentication**.
+2. At [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps), click **Register Your
+   Application**. Use any unique name, OAuth Redirect URL `http://localhost`, category
+   `Application Integration`, client type `Confidential`.
+3. Click **Manage**, copy the **Client ID**, then click **New Secret** and copy the **Client
+   Secret**. The secret is shown only once.
 
-In short:
+Full step-by-step guide, with troubleshooting: **[docs/twitch-setup.md](docs/twitch-setup.md)**.
 
-1. Make a Twitch account and turn on **two-factor authentication**
-   (Settings → Security and Privacy). Twitch requires it for developer apps.
-2. Go to https://dev.twitch.tv/console/apps → **Register Your Application**:
-   - Name: something unique, e.g. `questlog-jason-mcp`
-   - OAuth Redirect URL: `http://localhost`
-   - Category: `Application Integration`
-   - Client type: `Confidential`
-3. Click **Manage**, copy the **Client ID**, click **New Secret** and copy the **Client Secret**
-   (it's shown only once).
+### 3. Store the keys securely
 
-### 2. Store them securely
-
-```powershell
+```bash
 uv run questlog-mcp setup
 ```
 
-It asks for both values (the secret is typed hidden), **tests them against Twitch and IGDB**,
-and only then saves them to **Windows Credential Manager** under `questlog-mcp`.
-Nothing secret is written to the project folder.
+Paste the Client ID and Secret when asked. The secret stays hidden while you type. QuestLog tests
+them with Twitch and IGDB, and only then saves them in your system's credential store:
+Windows Credential Manager, macOS Keychain or Linux Secret Service. Nothing secret is written to
+the project folder.
 
-```powershell
-uv run questlog-mcp setup --show    # what's stored, masked
-uv run questlog-mcp setup --reset   # remove from Credential Manager
+### 4. Choose your settings
+
+Copy the example settings file:
+
+```bash
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Credential Manager is encrypted with your Windows login. It protects against accidental
-leaks (git, backups, sharing the folder). Like any local store, it can be read by
-programs running as your own Windows user.
+Then open `.env` and set at least your country:
 
-**Alternative:** put `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env`
-(copy `.env.example`). The keyring wins if both are set. `.env` is in `.gitignore`.
-
-Free games, the wishlist and prices need no key at all, so they work even before setup.
-
-### 2b. Set your country
-
-Steam prices, the currency of your target prices and Epic's free-games feed follow your
-country. Create a file called `.env` in the project folder (or copy `.env.example`):
-
-```
+```ini
+# Your country: Steam prices and currency, target prices, Epic's free-games feed
 QUESTLOG_COUNTRY=BE
+
+# Which features Claude gets (see "Modules" below)
+QUESTLOG_MODULES=core,library,taste,backlog
 ```
 
-`BE` gives Steam prices in euros for Belgium. Restart Claude after changing it.
+### 5. Check that everything works
 
-### 3. Check that everything works
-
-```powershell
+```bash
 uv run questlog-mcp check
 ```
 
-Expected output, roughly:
+Every line should say `[ OK ]`:
 
 ```
 [ OK ] IGDB: upcoming: Game A, Game B, Game C
-[ OK ] GamerPower: 14 free games listed
+[ OK ] GamerPower: 14 free games listed; direct claim links work
 [ OK ] Epic Games Store: free now: Game X; upcoming: Game Y
 
 Library: country BE, currency EUR
 [ OK ] CheapShark: Hades best deal $6.24 at Fanatical
 [ OK ] Steam: Hades costs 6,12€ in BE
-[ OK ] Wishlist database: 0 games on your wishlist (C:\Users\jason\AppData\Local\QuestLog\questlog.db)
+[ OK ] Database: 0 games on your wishlist, 0 in your game log (...questlog.db)
 
 All good.
 ```
 
-### 4. Connect to Claude Desktop
+### 6. Connect it to Claude
 
-Add this to `claude_desktop_config.json` (Settings → Developer → Edit Config), next to your
-other servers, then **fully quit** Claude (tray icon → Quit) and open it again:
+**Claude Desktop:** open **Settings → Developer → Edit Config** and add QuestLog under
+`mcpServers`, using the full path to the folder you cloned:
 
 ```json
 {
   "mcpServers": {
     "questlog": {
       "command": "uv",
-      "args": ["run", "--directory", "C:\\Users\\jason\\Documents\\Private\\GamersMCP", "questlog-mcp"]
+      "args": ["run", "--directory", "/full/path/to/questlog", "questlog-mcp"]
     }
   }
 }
 ```
 
-For Claude Code:
+On Windows, write the path with double backslashes, e.g.
+`"C:\\Users\\you\\Documents\\questlog"`. If you already have other servers there, add the
+`"questlog": {...}` block next to them, separated by a comma.
 
-```powershell
-claude mcp add questlog -- uv run --directory C:\Users\jason\Documents\Private\GamersMCP questlog-mcp
+Then **fully quit Claude** (on Windows: right-click the tray icon → Quit) and open it again.
+Under Settings → Developer, `questlog` should show as running.
+
+**Claude Code:**
+
+```bash
+claude mcp add questlog -- uv run --directory /full/path/to/questlog questlog-mcp
 ```
 
-## Testing
+### 7. Optional, recommended: connect Steam
 
-```powershell
-uv run pytest                                          # 120 offline tests, all APIs mocked
-uv run questlog-mcp check                              # live check of every data source
+Import your Steam library with playtime, so your taste profile starts from real data instead of
+only the games you type in:
+
+```bash
+uv run questlog-mcp setup steam
 ```
 
-To click through the tools in a browser (MCP Inspector, needs Node.js):
+Then add `steam` to `QUESTLOG_MODULES` in `.env` and restart Claude. You need a Steam Web API key
+and public game details on your Steam profile: **[docs/steam-setup.md](docs/steam-setup.md)**
+explains both, and how playtime becomes "playing", "liked", "played" or "backlog".
 
-```powershell
-npx @modelcontextprotocol/inspector uv run --directory C:\Users\jason\Documents\Private\GamersMCP questlog-mcp
-```
+### 8. Start using it
 
-In Claude, start a new chat and try the questions from the table above.
-If `questlog` shows an error under Settings → Developer, click **Open Logs Folder** and
-read `mcp-server-questlog.log`.
+Open a new chat and try: *"What free games can I claim right now?"*
 
-## Optional modules
+For good recommendations, QuestLog needs to know your games. Either sync Steam (*"sync my Steam
+library"*), or tell Claude about games you loved, liked and disliked, plus games you own but
+haven't played yet. Ten or more games work best. After a Steam sync, tell Claude which games you
+loved or didn't like: playtime alone can't tell.
 
-QuestLog is one server with modules you switch on. Only enabled modules' tools are shown
-to Claude, so it isn't flooded with tools you don't use.
+## Modules
 
-```
-# .env  (default: core,library,taste)
-QUESTLOG_MODULES=core,library,taste,backlog
-```
+QuestLog is split into modules so Claude only sees the tools you actually use. Choose them with
+`QUESTLOG_MODULES` in `.env`.
 
-| Module | Status | What it adds |
+| Module | Default | Tools | Needs |
+|---|---|---|---|
+| `core` | always on | `search_game`, `get_upcoming_games`, `get_free_games`, `find_similar_games` | IGDB keys (free games work without) |
+| `library` | on | `manage_wishlist`, `check_wishlist_deals`, `get_price` | nothing |
+| `taste` | on | `log_game`, `get_taste_profile`, `recommend_games` | IGDB keys |
+| `backlog` | off | `pick_from_backlog` | IGDB keys, the `taste` module |
+| `steam` | off, recommended | `sync_steam` | Steam Web API key, public game details ([guide](docs/steam-setup.md)) |
+
+## Settings
+
+All settings go in `.env` in the project folder. Restart Claude after changing them.
+
+| Setting | Default | What it does |
 |---|---|---|
-| `core` | v0.1, always on | upcoming games, free games, similar games, search |
-| `library` | v0.2, on by default | wishlist with target prices, wishlist deals, "is this a good price?" |
-| `taste` | v0.3, on by default | your game log (loved, liked, disliked, backlog...), taste profile, recommendations. Needs the Twitch/IGDB keys |
-| `backlog` | v0.3, optional | "what should I play tonight?" from games you own but haven't played |
-| `steam` | v0.4, **recommended** | imports your Steam library and playtime, so recommendations start from real data |
+| `QUESTLOG_COUNTRY` | `US` | Your two-letter country code. Sets Steam prices and currency, the currency of target prices, and Epic's free-games region |
+| `QUESTLOG_MODULES` | `core,library,taste` | Which modules are on |
+| `QUESTLOG_DB_PATH` | see below | Where your wishlist and game log are stored |
+| `EPIC_COUNTRY` | same as `QUESTLOG_COUNTRY` | Only if you want Epic's feed for another country |
+| `HTTP_TIMEOUT` | `20` | Seconds to wait for each data source |
+| `QUESTLOG_STEAM_LIKED_HOURS` | `20` | Steam import: games with at least this many hours count as "liked" |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, `STEAM_API_KEY`, `STEAM_ID` | not set | Fallback if you can't use the credential store. The credential store wins if both are set |
 
-Naming a module that doesn't exist yet only logs a warning.
+## Your data and privacy
 
-## Other settings (.env)
+- **Your wishlist and game log** are a single file on your computer, outside the project folder,
+  so they never end up in git and survive reinstalls:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `QUESTLOG_MODULES` | `core,library,taste` | enabled modules |
-| `QUESTLOG_COUNTRY` | `US` | your country: Steam prices and currency, Epic's feed (e.g. `BE`) |
-| `QUESTLOG_DB_PATH` | see below | where your wishlist is stored |
-| `EPIC_COUNTRY` | same as `QUESTLOG_COUNTRY` | only to use another country for Epic |
-| `HTTP_TIMEOUT` | `20` | seconds per request |
+  | System | Default location |
+  |---|---|
+  | Windows | `%LOCALAPPDATA%\QuestLog\questlog.db` |
+  | macOS | `~/Library/Application Support/QuestLog/questlog.db` |
+  | Linux | `~/.local/share/questlog/questlog.db` |
 
-## How it works
-
-```
-src/questlog_mcp/
-├── cli.py          # `questlog-mcp` (server), `setup`, `check`
-├── server.py       # builds the MCP server from enabled modules
-├── modules/
-│   ├── core.py     # search, upcoming, free games, similar games
-│   ├── library.py  # wishlist, wishlist deals, good-price check
-│   ├── taste.py    # game log, taste profile, recommendations
-│   └── backlog.py  # backlog picker
-├── taste.py        # scoring: profile weights, moods, time fit (no network)
-├── prices.py       # CheapShark (30+ stores, all-time low) + Steam (your currency)
-├── db.py           # wishlist, game log and cached IGDB details in SQLite, with schema upgrades
-├── igdb.py         # Twitch token, 4 req/s rate limit, IGDB queries, genre/platform matching
-├── freegames.py    # Epic feed + GamerPower, merged and de-duplicated
-├── format.py       # compact text for Claude
-├── credentials.py  # keyring first, then .env
-├── cache.py        # TTL cache with request de-duplication
-├── http.py         # shared client, retries, readable errors
-└── config.py       # settings
-```
-
-- **Upcoming, "most popular"**: sorted by IGDB follows (`hypes`) before release, then topped
-  up by release date when few games have follows.
-- **Similar games**: IGDB's own similar-games list, plus the game's genres, themes and keywords
-  so Claude can rank and explain. If IGDB has no list, it falls back to popular games that
-  share the genres and themes.
-- **Free games**: Epic's own feed is the source for Epic (it includes next week's game);
-  GamerPower adds Steam, GOG, itch.io and others. Titles are cleaned up
-  ("Breathedge (Steam) Key Giveaway" becomes "Breathedge" on Steam), GamerPower's links are
-  followed to the real claim page (Steam, GOG, Fanatical...), and its short "how to claim"
-  text is included. Key giveaways can sell out before their end date.
-- **Prices**: Steam gives the price in your own currency. CheapShark adds the cheapest of
-  30+ PC stores (Fanatical, GOG, GreenManGaming, Epic...) and the all-time low, both in USD.
-  Those USD prices are the stores' US prices; in your country they may differ.
-- **"Good price?" verdict**: today's best deal compared with the all-time low.
-  Within 5% is "at or near its all-time low", within 25% is "decent", more is "worth waiting".
-- **Target prices** are in your currency and are checked against Steam's price. They're only
-  checked when you ask; nothing runs in the background.
-- **Your wishlist** is a SQLite file on your PC, outside the project folder, so it's never in
-  git and survives reinstalls: `%LOCALAPPDATA%\QuestLog\questlog.db` on Windows.
   Back it up by copying that file.
-- **Your game log** has one status per game: loved, liked, played (no strong opinion),
-  disliked, dropped (quit it), playing, or backlog (own it, haven't played).
-- **Taste profile**: each logged game adds a weight to its genres, themes, keywords, game modes
-  and perspectives: loved +3, liked +2, playing +1, played +0.5, dropped -1, disliked -3.
-  Backlog games count 0, because owning a game isn't liking it. Tags that every game you
-  logged shares (like "Single player") aren't shown, since they say nothing about taste.
-- **Recommendations**: candidates are IGDB's similar games for what you loved and liked, plus
-  top-rated games in your favourite genre and theme. Each is scored on how well its tags match
-  your profile, a bonus for being similar to games you loved, a penalty for being similar to
-  games you disliked, and a little for its rating. Games you've logged, DLC and unreleased games
-  are left out (unless you ask for upcoming ones). Claude gets the reasons for each pick.
-- **Backlog picker**: scores your backlog and "playing" games on taste, mood ("chill", "scary",
-  "story", "co-op", "short"...) and time: with 2 hours it prefers games you can finish or that
-  play well in short sessions (roguelikes, puzzle, arcade), using IGDB's time-to-beat data.
-- IGDB details for games are saved in your database for 30 days, so your profile doesn't need
-  IGDB every time.
-- **Why not IsThereAnyDeal?** It has prices in every currency, but it paused new API keys
-  in December 2026 (they expect to reopen in Q1 2027). It can be added later as an option.
-- Credentials are read when the first IGDB tool runs. After `setup`, restart Claude.
+- **Your Twitch and Steam keys** live in your system's credential store. Manage them with
+  `uv run questlog-mcp setup --show` (masked) and `uv run questlog-mcp setup --reset`
+  (add `twitch` or `steam` to reset just one).
+  Like any local secret store, it can be read by programs running as your own user account.
+- **What leaves your computer:** game titles and IDs, sent to the data sources below to look
+  them up (for example your wishlist games when you check prices). The database file itself is
+  never uploaded. Like any MCP tool, what QuestLog returns (your wishlist, your profile) is
+  shown to Claude in the chat where you ask for it.
 
-## Roadmap
+## Troubleshooting
 
-What's planned next (v0.4: Steam import) and ideas still to be decided, like stating
-"I love roguelikes" directly: see [docs/roadmap.md](docs/roadmap.md).
+| Problem | Fix |
+|---|---|
+| `questlog` shows an error in Claude's Settings → Developer | Click **Open Logs Folder** and read `mcp-server-questlog.log` |
+| "IGDB isn't set up yet" | Run `uv run questlog-mcp setup`, then restart Claude |
+| "Steam returned no games" | Your Steam game details are private: see [docs/steam-setup.md](docs/steam-setup.md) |
+| "Twitch rejected the Client ID or Client Secret" | Make a new secret in the Twitch console and run `setup` again |
+| `spawn uv ENOENT` / Claude can't find uv | Use the full path to uv as `"command"`, e.g. `C:\\Users\\you\\.local\\bin\\uv.exe` (find it with `where uv` or `which uv`) |
+| `uv sync` fails on Windows with "file in use" | Quit Claude first: it's running the server |
+| Prices are in the wrong currency | Set `QUESTLOG_COUNTRY` in `.env` and restart Claude |
+| The wrong game was logged | Ask Claude to remove it, then log the exact title, or add a year: "Doom (2016)" |
+| New tools don't show up | Check `QUESTLOG_MODULES` in `.env`, then fully quit and reopen Claude |
+
+## For developers
+
+```bash
+uv run pytest                 # 141 offline tests, every data source mocked
+uv run questlog-mcp check     # live check of every data source
+npx @modelcontextprotocol/inspector uv run --directory . questlog-mcp   # try the tools in a browser
+```
+
+- How the tools work, how recommendations are scored and how the project is laid out:
+  **[docs/how-it-works.md](docs/how-it-works.md)**
+- What's planned next and what's still to be decided: **[docs/roadmap.md](docs/roadmap.md)**
 
 ## Data sources
 
-- Game data: [IGDB.com](https://www.igdb.com) (Twitch)
+- Game data: [IGDB.com](https://www.igdb.com) (owned by Twitch)
 - Free games: [GamerPower](https://www.gamerpower.com) and the Epic Games Store
 - Prices: [CheapShark](https://www.cheapshark.com) (deal links go through CheapShark, as it asks)
   and the Steam store
+- Your library and wishlist: the [Steam Web API](https://steamcommunity.com/dev)
 
-For personal use. Each source's terms apply.
+QuestLog is a personal, non-commercial project. Each data source's own terms apply.
