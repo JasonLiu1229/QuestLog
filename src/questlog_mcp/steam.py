@@ -66,15 +66,18 @@ class OwnedGame:
         return round(self.minutes / 60, 1)
 
 
-def status_from_playtime(game: OwnedGame, liked_hours: float) -> str:
+def status_from_playtime(game: OwnedGame, liked_hours: float, tried_hours: float = 2.0) -> str:
     """How an imported game enters your log. Steam can't tell love from hate,
-    so it never sets "loved", "disliked" or "dropped": those stay yours to set."""
+    so it never sets "loved", "disliked" or "dropped": those stay yours to set.
+    A game opened for less than `tried_hours` is "tried": it doesn't count for your taste."""
     if game.minutes_2weeks > 0:
         return "playing"
     if game.minutes == 0:
         return "backlog"
     if game.minutes >= liked_hours * 60:
         return "liked"
+    if game.minutes < tried_hours * 60:
+        return "tried"
     return "played"
 
 

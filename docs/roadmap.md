@@ -13,24 +13,15 @@ What's built, what's planned next, and ideas that are still to be decided.
 | v0.3.1 | Fixes from the first live test: exact titles found even when IGDB's search buries them, bundles/seasons/DLC never logged as the game, at most 2 recommendations per liked game, unrated games ranked lower, a real "party" mood |
 | v0.3.2 | Games not on IGDB are saved by name instead of refused. "Playing" counts as much as "liked" in your profile |
 | v0.4 | `steam` module: import your Steam library with playtime and your Steam wishlist, link games to IGDB by Steam app id, Steam genres for games IGDB doesn't know. `setup steam` command |
+| v0.5 | Taste tuning: "tried" status (Steam games under 2h don't count for your taste), genre/theme/keyword/mode preferences ("I love roguelikes, I hate horror", hate is a hard filter), rough release dates shown as "Q3 2027" |
 
 ## Planned
 
-Nothing scheduled yet. Pick the next build from "To be decided" below.
+### Later: price filter for recommendations
+
+Decided to do later (December 2026). See the details under "To be decided" below.
 
 ## To be decided
-
-### Genre, theme and keyword preferences
-
-Tell QuestLog what you like directly: "I love roguelikes and metroidvanias, I hate horror".
-
-- Extend `log_game` instead of adding a new tool, so the tool count stays the same.
-- Scale: love / like / dislike / hate. A loved genre counts like a few loved games that have it,
-  so it shapes recommendations right away, even with an empty game log (fixes the cold start).
-- "Hate" works as a hard filter: those games are never recommended, not just ranked lower.
-- `get_taste_profile` shows stated preferences separately from the ones worked out from your games.
-- Matched against IGDB's real genre, theme and keyword names, so "rogue-likes" or "RPGs" are
-  understood, and it says so when a word doesn't match anything.
 
 ### IsThereAnyDeal as an optional price source
 
@@ -38,12 +29,6 @@ Tell QuestLog what you like directly: "I love roguelikes and metroidvanias, I ha
 - IsThereAnyDeal paused new API keys in December 2026 and expects to reopen in Q1 2027.
 - Its terms ask private apps to contact them first. Check that before building it.
 - Would be optional: CheapShark + Steam stays the default because it needs no key.
-
-### Exact vs. rough release dates
-
-- IGDB says whether a release date is exact, a quarter or only a year.
-- Show "Q3 2027" or "2027" instead of a placeholder date like 30 September or 31 December.
-- Right now only 31 December is flagged as a possible placeholder.
 
 ### Price filter for recommendations
 

@@ -69,7 +69,8 @@ def steam_api(fake_igdb, steam_keys):  # noqa: F811
 
 @pytest.mark.parametrize(
     ("minutes", "two_weeks", "status"),
-    [(0, 0, "backlog"), (30, 0, "played"), (1199, 0, "played"), (1200, 0, "liked"), (5, 5, "playing"), (0, 1, "playing")],
+    [(0, 0, "backlog"), (30, 0, "tried"), (119, 0, "tried"), (120, 0, "played"), (1199, 0, "played"),
+     (1200, 0, "liked"), (5, 5, "playing"), (0, 1, "playing")],
 )
 def test_status_from_playtime(minutes, two_weeks, status):
     assert status_from_playtime(OwnedGame(1, "x", minutes, two_weeks, 0), liked_hours=20) == status
@@ -146,7 +147,7 @@ async def test_sync_library(steam_mcp, steam_api, ctx):
 
     out = await call(steam_mcp, "sync_steam", what="library")
     assert out.startswith("Steam library: 6 games, 1,830 hours played in total.")
-    assert "Added to your game log: 4 (1 playing, 1 liked, 1 played, 1 backlog)" in out
+    assert "Added to your game log: 4 (1 playing, 1 liked, 1 tried, 1 backlog)" in out
     assert "Kept your own status for 2 (hours added): Terraria (loved, 300h), Dodge Deliveries (liked, 5h)" in out
     assert "Most played: Counter-Strike 2 (1500h, playing), Terraria (300h, loved)" in out
     assert "Now linked to Steam (were saved by name only): Dodge Deliveries" in out
@@ -156,7 +157,7 @@ async def test_sync_library(steam_mcp, steam_api, ctx):
     log = {e.title: e for e in db.log_entries()}
     assert log["Terraria"].status == "loved" and log["Terraria"].hours_played == 300 and log["Terraria"].source == "manual"
     assert log["Counter-Strike 2"].status == "playing" and log["Counter-Strike 2"].source == "steam"
-    assert log["Unpacking"].status == "backlog" and log["Dead Cells"].status == "played"
+    assert log["Unpacking"].status == "backlog" and log["Dead Cells"].status == "tried"  # 30 minutes
     assert log["Mystery Indie"].status == "liked" and log["Mystery Indie"].igdb_id is None
     assert log["Dodge Deliveries"].steam_appid == 999001
 
@@ -171,7 +172,7 @@ async def test_resync_updates_only_steam_entries(steam_mcp, steam_api, ctx):
     steam_api["library"].mock(return_value=httpx.Response(200, json=owned(
         (105600, "Terraria", 18_000, 120), (730, "Counter-Strike 2", 90_000, 0), (588650, "Dead Cells", 1_300, 0))))
     out = await call(steam_mcp, "sync_steam", what="library")
-    assert "Updated from Steam: 2: Counter-Strike 2 (playing -> liked), Dead Cells (played -> liked)" in out
+    assert "Updated from Steam: 2: Counter-Strike 2 (playing -> liked), Dead Cells (tried -> liked)" in out
     assert {e.title: e.status for e in ctx.db().log_entries()}["Terraria"] == "loved"  # yours, never changed
 
 

@@ -65,9 +65,35 @@ MIGRATIONS: list[str] = [
         fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     """,
+    # 4: "tried" status (SQLite can't change a CHECK, so the table is rebuilt) + stated preferences
+    """
+    CREATE TABLE game_log_v4 (
+        game_id      INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+        status       TEXT NOT NULL CHECK (status IN
+                     ('loved', 'liked', 'played', 'tried', 'disliked', 'dropped', 'playing', 'backlog')),
+        note         TEXT,
+        hours_played REAL,
+        source       TEXT NOT NULL DEFAULT 'manual',
+        updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    INSERT INTO game_log_v4 (game_id, status, note, hours_played, source, updated_at)
+        SELECT game_id, status, note, hours_played, source, updated_at FROM game_log;
+    DROP TABLE game_log;
+    ALTER TABLE game_log_v4 RENAME TO game_log;
+    CREATE TABLE preferences (
+        field      TEXT NOT NULL CHECK (field IN ('genres', 'themes', 'keywords', 'modes')),
+        name       TEXT NOT NULL,
+        tag_id     INTEGER,
+        level      TEXT NOT NULL CHECK (level IN ('love', 'like', 'dislike', 'hate')),
+        said_as    TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (field, name)
+    );
+    """,
 ]
 
-STATUSES = ("loved", "liked", "played", "disliked", "dropped", "playing", "backlog")
+STATUSES = ("loved", "liked", "played", "tried", "disliked", "dropped", "playing", "backlog")
+LEVELS = ("love", "like", "dislike", "hate")
 META_MAX_AGE_DAYS = 30
 
 
@@ -98,6 +124,15 @@ class LogEntry:
     hours_played: float | None
     source: str
     updated_at: str
+
+
+@dataclass
+class Preference:
+    field: str  # "genres", "themes", "keywords" or "modes"
+    name: str  # IGDB's name, e.g. "Horror"
+    tag_id: int | None
+    level: str  # love, like, dislike, hate
+    said_as: str | None  # what the user typed, e.g. "rogue-likes"
 
 
 class Database:
@@ -309,6 +344,38 @@ class Database:
                        fetched_at = datetime('now')""",
                 [(m["steam_appid"], m["name"], json.dumps(m, separators=(",", ":"))) for m in metas],
             )
+
+    # ---------- stated genre / theme / keyword / mode preferences ----------
+
+    def preferences(self) -> list[Preference]:
+        rows = self.conn.execute(
+            "SELECT field, name, tag_id, level, said_as FROM preferences ORDER BY "
+            "CASE level WHEN 'love' THEN 0 WHEN 'like' THEN 1 WHEN 'dislike' THEN 2 ELSE 3 END, name COLLATE NOCASE"
+        ).fetchall()
+        return [Preference(**dict(r)) for r in rows]
+
+    def set_preference(self, field: str, name: str, level: str, *, tag_id: int | None = None,
+                       said_as: str | None = None) -> str | None:
+        """Save a preference. Returns the previous level, if any."""
+        if level not in LEVELS:
+            raise QuestLogError(f"Unknown feeling '{level}'. Use one of: {', '.join(LEVELS)}.")
+        with self.conn:
+            old = self.conn.execute(
+                "SELECT level FROM preferences WHERE field = ? AND name = ?", (field, name)
+            ).fetchone()
+            self.conn.execute(
+                """INSERT INTO preferences (field, name, tag_id, level, said_as) VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(field, name) DO UPDATE SET level = excluded.level,
+                       tag_id = COALESCE(excluded.tag_id, preferences.tag_id), said_as = excluded.said_as""",
+                (field, name, tag_id, level, said_as),
+            )
+            return old["level"] if old else None
+
+    def remove_preference(self, field: str, name: str) -> bool:
+        with self.conn:
+            return self.conn.execute(
+                "DELETE FROM preferences WHERE field = ? AND name = ?", (field, name)
+            ).rowcount > 0
 
     def wishlist_appids(self) -> set[int]:
         rows = self.conn.execute(

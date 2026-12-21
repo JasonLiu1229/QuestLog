@@ -13,6 +13,7 @@ from .taste import (
     meta_for,
     mood_note,
     parse_mood_for,
+    preference_tuples,
     profile_from_log,
     steam_metas_for,
     ttb_text,
@@ -44,12 +45,16 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             )
         metas, problem = await cached_meta(ctx, [e.igdb_id for e in entries if e.igdb_id])
         steam_metas = steam_metas_for(ctx, entries)
-        profile = profile_from_log(entries, metas, steam_metas)
+        profile = profile_from_log(entries, metas, steam_metas, preference_tuples(ctx))
         mood_obj = await parse_mood_for(ctx, mood)
 
         scored = []
+        skipped: list[str] = []
         for e in candidates:
             m = meta_for(e, metas, steam_metas)
+            if m and (hated := taste.hated_tags(m, profile)):
+                skipped.append(f"{e.title} ({', '.join(hated)})")
+                continue
             reasons: list[str] = []
             score = 0.0
             if e.status == "playing":
@@ -80,6 +85,8 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
                 lines.append("   Why: " + "; ".join(reasons))
             if m and (t := ttb_text(m)):
                 lines.append(f"   {t}")
+        if skipped:
+            lines.append("Skipped because you hate their genre: " + ", ".join(skipped) + ".")
         if note := mood_note(mood_obj):
             lines.append(f"Note: {note}")
         if problem:

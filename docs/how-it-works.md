@@ -36,8 +36,10 @@ are registered, so Claude only sees the tools you use.
   months), keeps it in memory and renews it when it expires. Requests are limited to IGDB's
   4 per second.
 - **Upcoming games, "most popular"**: sorted by IGDB follows (`hypes`) before release, then topped
-  up by release date when few games have follows. A 31 December date is flagged as a possible
-  year-only placeholder.
+  up by release date when few games have follows.
+- **Rough release dates**: IGDB stores "sometime in 2027" as a placeholder day like 31 December.
+  QuestLog reads how precise each date is from IGDB's readable date ("Feb 04, 2027", "Sep 2027",
+  "Q3 2027", "2027", "TBD") and shows "Q3 2027" or "2027 (no exact date yet)" instead of a fake day.
 - **Genres** understand IGDB genres (shooter, RPG, platformer...), themes (horror, open world,
   survival...) and keywords (roguelike, metroidvania...), plus common words like "fps" or "rpg".
 - **Similar games**: IGDB's own similar-games list, plus the game's genres, themes and keywords so
@@ -72,11 +74,18 @@ are registered, so Claude only sees the tools you use.
 
 ## Your game log and taste profile
 
-- **Statuses**: loved, liked, played (no strong opinion), disliked, dropped (quit it), playing,
-  backlog (own it, haven't played it).
+- **Statuses**: loved, liked, played (no strong opinion), tried (only briefly), disliked,
+  dropped (quit it), playing, backlog (own it, haven't played it).
 - **Weights**: each logged game adds a weight to its genres, themes, keywords, game modes and
-  perspectives: loved +3, liked +2, playing +2, played +0.5, dropped −1, disliked −3. Backlog games
-  count 0, because owning a game isn't liking it. Keywords count half, since they're noisier.
+  perspectives: loved +3, liked +2, playing +2, played +0.5, dropped −1, disliked −3. Backlog and
+  tried games count 0: owning a game, or opening it for half an hour, isn't liking it. Keywords
+  count half, since they're noisier.
+- **Stated preferences**: "I love roguelikes, I hate horror" adds love +6, like +3, dislike −3,
+  hate −6 to that genre, theme, keyword or game mode, as much as two loved or disliked games. The
+  words are matched to IGDB's names ("rogue-likes" → roguelike, "RPGs" → Role-playing (RPG),
+  "co-op" → Co-operative). With preferences alone, recommendations already work.
+- **Hate is a hard filter**: games with a hated tag are never recommended or picked from your
+  backlog, and Claude is told how many were left out.
 - **What's shown**: tags every logged game shares (like "Single player") are hidden because they
   say nothing about taste, and so are keywords that only one game has.
 - **Games IGDB doesn't know** (small indie games) are saved by name. They're in your log and never
@@ -86,9 +95,10 @@ are registered, so Claude only sees the tools you use.
 ## Recommendations
 
 1. **Candidates**: IGDB's similar games for everything you loved, liked or are playing, plus
-   top-rated games in your favourite genre and theme.
-2. **Left out**: games you've logged, DLC, unreleased games (unless you ask for them), and
-   anything outside your genre or platform filter.
+   top-rated games in the genres, themes and keywords you said you love, and in your favourite
+   genre and theme.
+2. **Left out**: games you've logged, DLC, unreleased games (unless you ask for them), games
+   with a genre you hate, and anything outside your genre or platform filter.
 3. **Score**: how well the game's tags match your profile (divided by the square root of its tag
    count, so games with many tags don't win just for that), a bonus for being similar to games you
    loved, a penalty for being similar to games you disliked, a little for its rating, a penalty
@@ -118,8 +128,9 @@ Scores your backlog and "playing" games on:
   names (Simulation → Simulator, Online Co-op → Co-operative, ...). Up to 40 of those are fetched
   per sync, most-played first.
 - **Status from playtime**: played in the last 2 weeks → playing; never played → backlog;
-  20h or more (`QUESTLOG_STEAM_LIKED_HOURS`) → liked; otherwise → played. Never loved, disliked
-  or dropped: hours can't tell.
+  20h or more (`QUESTLOG_STEAM_LIKED_HOURS`) → liked; under 2h (`QUESTLOG_STEAM_TRIED_HOURS`) →
+  tried; otherwise → played. Never loved, disliked or dropped: hours can't tell. Tried and backlog
+  games don't need Steam's genres, since they don't count for your taste.
 - **Your entries win**: games you logged yourself keep their status; only hours are added. Games
   that came from Steam are updated on the next sync. Games saved by name only are linked when the
   Steam name matches.

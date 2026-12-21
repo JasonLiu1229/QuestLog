@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .freegames import FreeGame
-from .igdb import GAME_TYPE_LABELS, Filter
+from .igdb import GAME_TYPE_LABELS, Filter, release_info
 
 SUMMARY_CHARS = 220
 
@@ -56,11 +56,20 @@ def _short(text: str | None) -> str:
 
 
 def _release_line(game: dict[str, Any], now: datetime) -> str:
+    """Exact dates as 2027-02-04; rough ones as IGDB has them: 'Q3 2027', 'September 2027', '2027'.
+    IGDB stores rough dates as a placeholder day (e.g. 31 December), which isn't shown."""
+    info = release_info(game)
+    if info and info["precision"] == "tbd":
+        return "release date TBD"
+    if info and info["precision"] == "year":
+        return f"releases in {info['text']} (no exact date yet)"
+    if info and info["precision"] in ("quarter", "month"):
+        return f"releases {info['text']} (no exact date yet)"
     d = _date(game.get("first_release_date"))
     if not d:
         return "release date TBA"
     line = f"releases {d:%Y-%m-%d} ({relative(d, now)})"
-    if d.month == 12 and d.day == 31:
+    if info is None and d.month == 12 and d.day == 31:
         line += ", may be a year-only placeholder"
     return line
 

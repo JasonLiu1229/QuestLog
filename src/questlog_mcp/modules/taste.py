@@ -17,7 +17,8 @@ from ..errors import ConfigError, NotFoundError, QuestLogError
 from ..igdb import MAIN_GAME_TYPES, Filter, game_meta, normalize
 from ._common import LOCAL_WRITE, READ_ONLY, readable_errors
 
-Status = Literal["loved", "liked", "played", "disliked", "dropped", "playing", "backlog"]
+Status = Literal["loved", "liked", "played", "tried", "disliked", "dropped", "playing", "backlog"]
+Feeling = Literal["love", "like", "dislike", "hate"]
 
 MAX_CANDIDATES = 400
 DISCOVER_PER_QUERY = 40
@@ -27,7 +28,18 @@ UNRATED_PENALTY = 1.0  # games almost nobody has rated are usually obscure
 MAX_LIST_PER_STATUS = 15
 STATUS_LABELS = {
     "loved": "Loved", "liked": "Liked", "playing": "Playing now", "backlog": "Backlog (own, not played)",
-    "played": "Played", "dropped": "Dropped", "disliked": "Disliked",
+    "played": "Played", "tried": "Tried (briefly)", "dropped": "Dropped", "disliked": "Disliked",
+}
+FEELING_WORDS = {"love": "love", "like": "like", "dislike": "dislike", "hate": "hate"}
+
+# Game modes people state as preferences ("I love co-op") -> IGDB game mode names.
+MODE_ALIASES = {
+    "coop": "Co-operative", "cooperative": "Co-operative", "couchcoop": "Split screen",
+    "splitscreen": "Split screen", "localmultiplayer": "Split screen",
+    "multiplayer": "Multiplayer", "online": "Multiplayer", "pvp": "Multiplayer",
+    "singleplayer": "Single player", "solo": "Single player",
+    "battleroyale": "Battle Royale", "battleroyales": "Battle Royale",
+    "mmo": "Massively Multiplayer Online (MMO)", "mmos": "Massively Multiplayer Online (MMO)",
 }
 
 
@@ -100,9 +112,14 @@ def meta_for(e: LogEntry, metas: dict[int, dict[str, Any]], steam_metas: dict[in
 
 
 def profile_from_log(
-    entries: list[LogEntry], metas: dict[int, dict[str, Any]], steam_metas: dict[int, dict[str, Any]] | None = None
+    entries: list[LogEntry],
+    metas: dict[int, dict[str, Any]],
+    steam_metas: dict[int, dict[str, Any]] | None = None,
+    preferences: list[tuple[str, str, str]] | None = None,
 ) -> taste.Profile:
-    return taste.build_profile([(e.status, meta_for(e, metas, steam_metas or {})) for e in entries])
+    return taste.build_profile(
+        [(e.status, meta_for(e, metas, steam_metas or {})) for e in entries], preferences
+    )
 
 
 def year_of(meta: dict[str, Any]) -> str:
@@ -133,30 +150,62 @@ def mood_note(mood: taste.Mood) -> str | None:
     return None
 
 
+async def resolve_preference(ctx: AppContext, text: str) -> tuple[str, int | None, str]:
+    """'rogue-likes' -> ('keywords', id, 'roguelike'); 'co-op' -> ('modes', None, 'Co-operative')."""
+    key = normalize(text)
+    if key in MODE_ALIASES:
+        return "modes", None, MODE_ALIASES[key]
+    igdb = ctx.igdb()
+    attempts = []
+    for variant in (text.strip(), text.strip().replace("-", "")):  # "rogue-likes" -> "roguelikes"
+        attempts += [variant, re.sub(r"(?i)s$", "", variant), re.sub(r"(?i)es$", "", variant)]
+    for attempt in dict.fromkeys(attempts):  # plural -> singular: "RPGs" -> "RPG"
+        if not attempt:
+            continue
+        try:
+            f = await igdb.resolve_genre(attempt)
+        except NotFoundError:
+            continue
+        return f.field, f.id, f.name
+    raise NotFoundError(
+        f"'{text.strip()}' isn't an IGDB genre, theme or keyword. Try e.g. roguelike, horror, "
+        "open world, RPG, shooter, co-op, survival."
+    )
+
+
+def preference_tuples(ctx: AppContext) -> list[tuple[str, str, str]]:
+    return [(p.field, p.name, p.level) for p in ctx.db().preferences()]
+
+
 # ---------- tools ----------
 
 def register(mcp: MCPServer, ctx: AppContext) -> None:
-    @mcp.tool(annotations=LOCAL_WRITE)
-    @readable_errors
-    async def log_game(
-        games: Annotated[
-            list[Annotated[str, Field(min_length=1, max_length=100)]],
-            Field(min_length=1, max_length=25, description="One or more game titles. Add a year to pick a version: 'Doom (2016)'"),
-        ],
-        status: Annotated[
-            Status,
-            Field(description=(
-                "loved / liked / played (no strong opinion) / disliked / dropped (quit it) / "
-                "playing (right now) / backlog (owns it, hasn't played yet)"
-            )),
-        ],
-        note: Annotated[str | None, Field(max_length=200, description="Optional note, e.g. 'great co-op'")] = None,
-        remove: Annotated[bool, Field(description="Remove these games from the log instead")] = False,
-    ) -> str:
-        """Record games the user has played or owns and how they felt about them, in their local
-        game log. This builds their taste profile for recommendations and the backlog picker.
-        Several games with the same status can be logged in one call.
-        """
+    async def log_preferences_part(texts: list[str], feeling: str | None, remove: bool) -> str:
+        db = ctx.db()
+        lines = []
+        for text in texts:
+            try:
+                tag = await resolve_preference(ctx, text)
+            except NotFoundError as exc:
+                lines.append(str(exc))
+                continue
+            field, tag_id, name = tag
+            label = taste.FIELD_LABELS[field]
+            if remove:
+                removed = db.remove_preference(field, name)
+                lines.append(f"Removed your stated preference for {name} ({label})." if removed
+                             else f"You hadn't stated a preference for {name} ({label}).")
+                continue
+            old = db.set_preference(field, name, feeling, tag_id=tag_id, said_as=text.strip())
+            line = f"You {feeling} {name} ({label})" + (f" (was: {old})" if old and old != feeling else "")
+            if normalize(text) != normalize(name):
+                line += f", matched from '{text.strip()}'"
+            if feeling == "hate":
+                line += ". Games with it won't be recommended or picked from your backlog"
+            lines.append(line + ".")
+        return "\n".join(lines)
+
+    async def log_games_part(games: list[str], status: str, note: str | None, remove: bool) -> str:
         db = ctx.db()
         lines: list[str] = []
 
@@ -220,24 +269,79 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
         lines.append(f"Your game log: {sum(counts.values())} games ({summary}).")
         return "\n".join(lines)
 
+    @mcp.tool(annotations=LOCAL_WRITE)
+    @readable_errors
+    async def log_game(
+        games: Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=100)]] | None,
+            Field(max_length=25, description="Game titles to log with `status`. Add a year to pick a version: 'Doom (2016)'"),
+        ] = None,
+        status: Annotated[
+            Status | None,
+            Field(description=(
+                "For games: loved / liked / played (no strong opinion) / tried (only briefly) / "
+                "disliked / dropped (quit it) / playing (right now) / backlog (owns it, hasn't played yet)"
+            )),
+        ] = None,
+        genres: Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=60)]] | None,
+            Field(max_length=15, description=(
+                "Genres, themes, keywords or game modes the user loves or hates, with `genre_feeling`: "
+                "'roguelike', 'horror', 'open world', 'co-op', 'RPG'"
+            )),
+        ] = None,
+        genre_feeling: Annotated[
+            Feeling | None,
+            Field(description="For genres: love / like / dislike / hate. 'hate' excludes those games completely"),
+        ] = None,
+        note: Annotated[str | None, Field(max_length=200, description="Optional note for games, e.g. 'great co-op'")] = None,
+        remove: Annotated[bool, Field(description="Remove these games or genre preferences instead")] = False,
+    ) -> str:
+        """Record the user's taste in their local game log: games they played or own and how they
+        felt about them (games + status), and/or genres they love or hate (genres + genre_feeling,
+        e.g. 'I love roguelikes, I hate horror'). This builds their taste profile for
+        recommendations and the backlog picker. Several items can be logged in one call.
+        """
+        if not games and not genres:
+            raise QuestLogError("Give games (with a status), or genres (with a genre_feeling), or both.")
+        if games and not status and not remove:
+            raise QuestLogError("Give a status for the games: loved, liked, played, tried, disliked, dropped, playing or backlog.")
+        if genres and not genre_feeling and not remove:
+            raise QuestLogError("Give a genre_feeling for the genres: love, like, dislike or hate.")
+        parts = []
+        if genres:
+            parts.append(await log_preferences_part(genres, genre_feeling, remove))
+        if games:
+            parts.append(await log_games_part(games, status or "played", note, remove))
+        return "\n".join(parts)
+
     @mcp.tool(annotations=READ_ONLY)
     @readable_errors
     async def get_taste_profile() -> str:
-        """The user's taste profile: genres, themes and keywords they like and dislike (worked out
-        from their game log), and their logged games grouped by status (loved, backlog, ...).
+        """The user's taste profile: genres, themes and keywords they like and dislike (from their
+        game log and what they told you), their stated preferences, and their logged games grouped
+        by status (loved, backlog, ...).
         """
         entries = ctx.db().log_entries()
-        if not entries:
+        prefs = ctx.db().preferences()
+        if not entries and not prefs:
             return (
                 "Your game log is empty, so there's no taste profile yet. Tell me games you loved, "
-                "liked or disliked (log_game), e.g. 'I loved Hades and Celeste, I disliked Dark Souls'."
+                "liked or disliked, or genres you love or hate (log_game), e.g. 'I loved Hades and "
+                "Celeste, I hate horror'."
             )
         metas, problem = await cached_meta(ctx, [e.igdb_id for e in entries if e.igdb_id])
         steam_metas = steam_metas_for(ctx, entries)
-        profile = profile_from_log(entries, metas, steam_metas)
+        profile = profile_from_log(entries, metas, steam_metas, [(p.field, p.name, p.level) for p in prefs])
 
         counts = ", ".join(f"{n} {s}" for s, n in profile.status_counts.most_common())
-        lines = [f"Taste profile from {len(entries)} games ({counts}):"]
+        lines = [f"Taste profile from {len(entries)} games" + (f" ({counts})" if counts else "")
+                 + (f" and {len(prefs)} stated preference{'s' if len(prefs) != 1 else ''}" if prefs else "") + ":"]
+        if prefs:
+            by_level: dict[str, list[str]] = {}
+            for p in prefs:
+                by_level.setdefault(p.level, []).append(f"{p.name} ({taste.FIELD_LABELS[p.field]})")
+            lines.append("You told me: " + "; ".join(f"{level} {', '.join(items)}" for level, items in by_level.items()))
         no_details = [e.title for e in entries if not meta_for(e, metas, steam_metas)]
         likes = profile.top(positive=True, limit=10)
         dislikes = profile.top(positive=False, limit=6)
@@ -249,7 +353,7 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             lines.append("No clear likes or dislikes yet.")
 
         by_status = taste.group_by_status([(e.status, e.title) for e in entries])
-        for status in ("loved", "liked", "playing", "backlog", "played", "dropped", "disliked"):
+        for status in ("loved", "liked", "playing", "backlog", "played", "tried", "dropped", "disliked"):
             titles = by_status.get(status)
             if titles:
                 more = f" (+{len(titles) - MAX_LIST_PER_STATUS} more)" if len(titles) > MAX_LIST_PER_STATUS else ""
@@ -281,16 +385,19 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
         db = ctx.db()
         igdb = ctx.igdb()
         entries = db.log_entries()
+        prefs = db.preferences()
         positives = [e for e in entries if e.status in taste.POSITIVE and e.igdb_id]
-        if not positives:
+        liked_prefs = [p for p in prefs if p.level in ("love", "like")]
+        if not positives and not liked_prefs:
             return (
-                "I need a few games you loved or liked first. Tell me some (log_game), "
-                "e.g. 'I loved Hades and Hollow Knight, I liked Celeste'."
+                "I need a few games you loved or liked, or genres you love, first. Tell me some "
+                "(log_game), e.g. 'I loved Hades and Hollow Knight' or 'I love roguelikes'."
             )
         logged_ids = {e.igdb_id for e in entries if e.igdb_id}
         logged_titles = {title_key(e.title) for e in entries}  # also catches games saved by name only
         metas = await ensure_meta(ctx, list(logged_ids))
-        profile = profile_from_log(entries, metas, steam_metas_for(ctx, entries))
+        profile = profile_from_log(entries, metas, steam_metas_for(ctx, entries),
+                                   [(p.field, p.name, p.level) for p in prefs])
         mood_obj = await parse_mood_for(ctx, mood)
         genre_f = await igdb.resolve_genre(genre) if genre and genre.strip() else None
         platform_f = await igdb.resolve_platform(platform) if platform and platform.strip() else None
@@ -321,6 +428,10 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             filter_sets.append([g1])
         if g2:
             filter_sets.append([g2] + ([t1] if t1 else []))
+        # Genres, themes and keywords the user said they love come first.
+        stated = [Filter(p.field, p.tag_id, p.name) for p in liked_prefs
+                  if p.tag_id and p.field in ("genres", "themes", "keywords")]
+        filter_sets = [[f] for f in stated[:2]] + filter_sets
         if genre_f:
             filter_sets = [[genre_f]] + [[genre_f, f[0]] for f in filter_sets[:2] if f[0] != genre_f]
         for filters in filter_sets:
@@ -332,6 +443,7 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
         wishlist = db.wishlist_keys()
 
         scored: list[tuple[float, dict[str, Any], str, list[str]]] = []
+        hated_skipped: dict[str, int] = {}
         for cid in candidate_ids:
             m = cmetas.get(cid)
             if not m or m.get("game_type", 0) not in MAIN_GAME_TYPES or title_key(m["name"]) in logged_titles:
@@ -344,6 +456,10 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             if platform_f and platform_f.id not in (m.get("platform_ids") or []):
                 continue
             if cid not in sources and (m.get("rating_count") or 0) < MIN_RATINGS_FOR_DISCOVERED:
+                continue
+            if hated := taste.hated_tags(m, profile):
+                for h in hated:
+                    hated_skipped[h] = hated_skipped.get(h, 0) + 1
                 continue
             tm = taste.match(m, profile)
             mscore, mreasons = taste.mood_score(m, mood_obj)
@@ -386,6 +502,9 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             extra = [x for x in (ttb_text(m), m.get("url")) if x]
             if extra:
                 lines.append("   " + " | ".join(extra))
+        if hated_skipped:
+            lines.append("Left out because you hate them: " + ", ".join(
+                f"{n} game{'s' if n != 1 else ''} with {tag}" for tag, n in hated_skipped.items()) + ".")
         if note := mood_note(mood_obj):
             lines.append(f"Note: {note}")
         lines.append("Explain the picks with these reasons. The user can log_game what they've already played to refine this.")

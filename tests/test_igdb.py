@@ -191,3 +191,43 @@ async def test_similar_not_found():
     async with httpx.AsyncClient() as http:
         with pytest.raises(NotFoundError):
             await make_client(http).similar("zzzz", 5)
+
+
+# ---------- v0.5: rough release dates ----------
+
+from questlog_mcp.format import _release_line  # noqa: E402
+from questlog_mcp.igdb import date_precision, release_info  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("human", "precision"),
+    [("Feb 04, 2027", "day"), ("2027-02-04", "day"), ("Sep 2027", "month"), ("September 2027", "month"),
+     ("Q3 2027", "quarter"), ("2027", "year"), ("TBD", "tbd"), ("", None), (None, None)],
+)
+def test_date_precision(human, precision):
+    assert date_precision(human) == precision
+
+
+def test_release_info_picks_first_release_and_most_precise():
+    game = {"first_release_date": 100, "release_dates": [
+        {"date": 100, "human": "2027"}, {"date": 100, "human": "Q3 2027"}, {"date": 200, "human": "Jan 05, 2028"}]}
+    assert release_info(game) == {"precision": "quarter", "text": "Q3 2027"}
+    assert release_info({"release_dates": [{"date": 1, "human": "Sep 2027"}]}) == {
+        "precision": "month", "text": "September 2027"}
+    assert release_info({"first_release_date": 1}) is None
+
+
+def test_release_lines():
+    from datetime import UTC, datetime
+    now = datetime(2026, 12, 21, tzinfo=UTC)
+    exact = int(datetime(2027, 2, 4, tzinfo=UTC).timestamp())
+    dec31 = int(datetime(2027, 12, 31, tzinfo=UTC).timestamp())
+    assert _release_line({"first_release_date": exact, "release_dates": [{"date": exact, "human": "Feb 04, 2027"}]},
+                         now) == "releases 2027-02-04 (in 45 days)"
+    assert _release_line({"first_release_date": dec31, "release_dates": [{"date": dec31, "human": "2027"}]},
+                         now) == "releases in 2027 (no exact date yet)"
+    assert _release_line({"first_release_date": dec31, "release_dates": [{"date": dec31, "human": "Q4 2027"}]},
+                         now) == "releases Q4 2027 (no exact date yet)"
+    assert _release_line({"release_dates": [{"human": "TBD"}]}, now) == "release date TBD"
+    # no details from IGDB: the old hint still applies
+    assert _release_line({"first_release_date": dec31}, now).endswith("may be a year-only placeholder")

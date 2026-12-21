@@ -35,7 +35,8 @@ GAME_TYPE_LABELS = {
 
 LIST_FIELDS = (
     "name,url,first_release_date,hypes,total_rating,total_rating_count,"
-    "genres.name,themes.name,platforms.abbreviation,platforms.name,summary"
+    "genres.name,themes.name,platforms.abbreviation,platforms.name,summary,"
+    "release_dates.date,release_dates.human"
 )
 
 # Common words people use -> the IGDB genre/theme name they mean.
@@ -77,6 +78,47 @@ PLATFORM_ALIASES = {
 }
 
 
+# How precise a release date is, from IGDB's readable "human" text:
+# "Feb 04, 2027" (day), "Sep 2027" (month), "Q3 2027" (quarter), "2027" (year), "TBD".
+PRECISION_RANK = {"day": 4, "month": 3, "quarter": 2, "year": 1, "tbd": 0}
+
+
+def date_precision(human: str | None) -> str | None:
+    if not human or not human.strip():
+        return None
+    h = human.strip()
+    if "TBD" in h.upper():
+        return "tbd"
+    if re.fullmatch(r"Q[1-4]\s+\d{4}", h):
+        return "quarter"
+    if re.fullmatch(r"\d{4}", h):
+        return "year"
+    if re.fullmatch(r"[A-Za-z]{3,9}\.?\s+\d{4}", h):
+        return "month"
+    return "day"
+
+
+def release_info(game: dict[str, Any]) -> dict[str, str] | None:
+    """How exact a game's first release date is: {'precision': ..., 'text': 'Q3 2027'}.
+    None when IGDB gives no release-date details (then the exact date is shown)."""
+    entries = [r for r in game.get("release_dates") or [] if isinstance(r, dict) and r.get("human")]
+    if not entries:
+        return None
+    first = game.get("first_release_date")
+    same_day = [r for r in entries if r.get("date") == first] or entries
+    best = max(same_day, key=lambda r: PRECISION_RANK.get(date_precision(r["human"]) or "tbd", 0))
+    precision = date_precision(best["human"]) or "tbd"
+    text = best["human"].strip()
+    if precision == "month":
+        for fmt in ("%b %Y", "%B %Y", "%b. %Y"):
+            try:
+                text = datetime.strptime(text, fmt).strftime("%B %Y")
+                break
+            except ValueError:
+                continue
+    return {"precision": precision, "text": text}
+
+
 def normalize(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower().replace("&", "and"))
 
@@ -99,7 +141,8 @@ class Filter:
 DETAIL_FIELDS = (
     "name,url,first_release_date,game_type,total_rating,total_rating_count,"
     "genres.name,themes.name,keywords.name,game_modes.name,player_perspectives.name,"
-    "platforms.abbreviation,platforms.name,similar_games,summary"
+    "platforms.abbreviation,platforms.name,similar_games,summary,"
+    "release_dates.date,release_dates.human"
 )
 MAX_KEYWORDS = 40
 ID_BATCH = 200
@@ -130,6 +173,7 @@ def game_meta(game: dict[str, Any], ttb: dict[str, Any] | None = None) -> dict[s
         "platform_ids": [p["id"] for p in platforms if "id" in p],
         "similar": [s if isinstance(s, int) else s.get("id") for s in game.get("similar_games") or []],
         "summary": (game.get("summary") or "")[:300],
+        "release": release_info(game),
         "ttb": ttb,
     }
 

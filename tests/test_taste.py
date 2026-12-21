@@ -295,7 +295,7 @@ def test_meta_cache_round_trip(tmp_path):
 
 async def test_cold_start_messages(mcp):
     assert "game log is empty" in await call(mcp, "get_taste_profile")
-    assert "loved or liked first" in await call(mcp, "recommend_games")
+    assert "loved or liked, or genres you love, first" in await call(mcp, "recommend_games")
     assert "backlog is empty" in await call(mcp, "pick_from_backlog")
 
 
@@ -439,3 +439,94 @@ async def test_backlog_module_is_optional(settings, ctx):
     tools = {t.name for t in await build_server(settings, ctx).list_tools()}
     assert {"log_game", "get_taste_profile", "recommend_games"} <= tools
     assert "pick_from_backlog" not in tools  # default modules: core, library, taste
+
+
+# ---------- v0.5: tried status, stated preferences ----------
+
+def test_tried_counts_for_nothing():
+    p = taste.build_profile([("tried", meta(genres=["Puzzle"])), ("liked", meta(genres=["Indie"]))])
+    assert ("genres", "Puzzle") not in p.scores and p.scores[("genres", "Indie")] == 2
+
+
+def test_stated_preferences_shape_the_profile():
+    p = taste.build_profile(
+        [("liked", meta(genres=["Indie"]))],
+        [("keywords", "roguelike", "love"), ("themes", "Horror", "hate")],
+    )
+    assert p.scores[("keywords", "roguelike")] == 6 and p.scores[("themes", "Horror")] == -6
+    assert p.hated == {("themes", "Horror")}
+    assert ("keywords", "roguelike") in p.top(positive=True)  # stated: shown even if no game has it
+    assert taste.hated_tags(meta(themes=["Horror", "Action"]), p) == ["Horror"]
+
+
+def test_v04_database_upgrades_with_tried_and_preferences(tmp_path):
+    path = tmp_path / "q.db"
+    conn = sqlite3.connect(path)
+    for n, script in enumerate(MIGRATIONS[:3], start=1):
+        conn.executescript(script + f"; PRAGMA user_version = {n};")
+    conn.execute("INSERT INTO games (title, title_key, igdb_id) VALUES ('Hades', 'hades', 1)")
+    conn.execute("INSERT INTO game_log (game_id, status, note, source) VALUES (1, 'loved', 'best', 'manual')")
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    assert db.version == len(MIGRATIONS)
+    (e,) = db.log_entries()
+    assert (e.title, e.status, e.note) == ("Hades", "loved", "best")  # kept through the table rebuild
+    db.set_log(db.upsert_game("Dead Cells"), "tried")
+    assert db.set_preference("themes", "Horror", "hate", tag_id=202) is None
+    assert db.set_preference("themes", "Horror", "dislike") == "hate"
+    assert [(p.name, p.level, p.tag_id) for p in db.preferences()] == [("Horror", "dislike", 202)]
+
+
+async def test_log_genre_preferences(mcp, fake_igdb):
+    out = await call(mcp, "log_game", genres=["rogue-likes", "co-op", "RPGs"], genre_feeling="love")
+    assert "You love roguelike (keyword), matched from 'rogue-likes'." in out
+    assert "You love Co-operative (mode), matched from 'co-op'." in out
+    assert "You love Role-playing (RPG) (genre), matched from 'RPGs'." in out
+    out = await call(mcp, "log_game", genres=["horror"], genre_feeling="hate")
+    assert "You hate Horror (theme). Games with it won't be recommended" in out
+    out = await call(mcp, "log_game", genres=["blorp"], genre_feeling="like")
+    assert "'blorp' isn't an IGDB genre" in out
+
+    out = await call(mcp, "get_taste_profile")
+    assert out.startswith("Taste profile from 0 games and 4 stated preferences:")
+    assert ("You told me: love Co-operative (mode), roguelike (keyword), Role-playing (RPG) (genre); "
+            "hate Horror (theme)") in out
+
+    out = await call(mcp, "log_game", genres=["Horror"], remove=True)
+    assert "Removed your stated preference for Horror (theme)." in out
+
+
+async def test_log_game_needs_status_or_feeling(mcp):
+    with pytest.raises(ToolError, match="Give a status"):
+        await mcp.call_tool("log_game", {"games": ["Hades"]})
+    with pytest.raises(ToolError, match="Give a genre_feeling"):
+        await mcp.call_tool("log_game", {"genres": ["horror"]})
+    with pytest.raises(ToolError, match="Give games"):
+        await mcp.call_tool("log_game", {})
+
+
+async def test_games_and_genres_in_one_call(mcp, fake_igdb):
+    out = await call(mcp, "log_game", games=["Hades"], status="loved", genres=["roguelike"], genre_feeling="love")
+    assert "You love roguelike (keyword)." in out and "Hades (2020): loved" in out
+
+
+async def test_recommend_from_preferences_only(mcp, fake_igdb):
+    await call(mcp, "log_game", genres=["platformer"], genre_feeling="love")
+    out = await call(mcp, "recommend_games")
+    assert out.startswith("Recommendations based on your 0 logged games")
+    assert any(b.startswith("fields id;") and "genres = (" in b for _, b in fake_igdb.bodies)  # discovery by your genre
+    assert "Hollow Knight" in out
+
+
+async def test_hate_excludes_games(mcp, fake_igdb):
+    await call(mcp, "log_game", games=["Hades", "Celeste"], status="loved")
+    await call(mcp, "log_game", genres=["fantasy"], genre_feeling="hate")
+    out = await call(mcp, "recommend_games", limit=10)
+    assert "Dead Cells" not in out and "Hollow Knight" not in out  # both Fantasy
+    assert "Left out because you hate them:" in out and "with Fantasy" in out
+
+    await call(mcp, "log_game", games=["Hollow Knight", "Unpacking"], status="backlog")
+    out = await call(mcp, "pick_from_backlog")
+    assert "Skipped because you hate their genre: Hollow Knight (Fantasy)." in out
+    assert "1. Unpacking" in out

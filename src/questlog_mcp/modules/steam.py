@@ -49,7 +49,7 @@ async def _igdb_links(ctx: AppContext, appids: list[int]) -> tuple[dict[int, int
 
 
 def _plan_library(db: Database, owned: list[OwnedGame], mapping: dict[int, int],
-                  metas: dict[int, dict[str, Any]], liked_hours: float) -> list[Planned]:
+                  metas: dict[int, dict[str, Any]], liked_hours: float, tried_hours: float) -> list[Planned]:
     plan = []
     for g in sorted(owned, key=lambda g: -g.minutes):
         igdb_id = mapping.get(g.appid)
@@ -61,7 +61,7 @@ def _plan_library(db: Database, owned: list[OwnedGame], mapping: dict[int, int],
         if entry and entry.source != "steam":
             plan.append(Planned(g, entry.title, igdb_id, gid, "kept", entry.status, entry.status))
             continue
-        status = status_from_playtime(g, liked_hours)
+        status = status_from_playtime(g, liked_hours, tried_hours)
         if entry is None:
             action = "new"
         else:
@@ -97,7 +97,9 @@ async def import_library(ctx: AppContext, steam: SteamClient, preview: bool) -> 
     if not owned:
         return ["Your Steam library is empty."]
     mapping, metas, problem = await _igdb_links(ctx, [g.appid for g in owned])
-    plan = _plan_library(db, owned, mapping, metas, ctx.settings.questlog_steam_liked_hours)
+    settings = ctx.settings
+    plan = _plan_library(db, owned, mapping, metas, settings.questlog_steam_liked_hours,
+                         settings.questlog_steam_tried_hours)
 
     linked_name_only: list[str] = []
     if not preview:
@@ -117,7 +119,8 @@ async def import_library(ctx: AppContext, steam: SteamClient, preview: bool) -> 
             else:
                 db.set_log(gid, p.status, hours_played=g.hours, source="steam")
 
-    without_igdb = [p.game for p in plan if p.igdb_id is None]
+    # Tried and backlog games don't shape your taste, so they don't need Steam's genres.
+    without_igdb = [p.game for p in plan if p.igdb_id is None and p.status not in ("tried", "backlog")]
     fetched = remaining = 0
     if without_igdb and not preview:
         # Most-played first: those shape your profile most.
@@ -128,7 +131,7 @@ async def import_library(ctx: AppContext, steam: SteamClient, preview: bool) -> 
     new_status = Counter(p.status for p in plan if p.action == "new")
     lines = [f"Steam library: {len(owned)} games, {total_hours:,.0f} hours played in total."]
     if counts["new"]:
-        order = ("playing", "liked", "played", "backlog")
+        order = ("playing", "liked", "played", "tried", "backlog")
         lines.append(f"{'Would add' if preview else 'Added'} to your game log: {counts['new']} ("
                      + ", ".join(f"{new_status[s]} {s}" for s in order if new_status[s]) + ")")
     if counts["updated"]:
@@ -153,7 +156,7 @@ async def import_library(ctx: AppContext, steam: SteamClient, preview: bool) -> 
     if owned_wishlisted:
         lines.append("You own these now, but they're still on your QuestLog wishlist: "
                      + ", ".join(owned_wishlisted) + ". Want them removed?")
-    linked = len(owned) - len(without_igdb)
+    linked = sum(1 for p in plan if p.igdb_id is not None)
     detail = f"Linked to IGDB: {linked} of {len(owned)} games."
     if fetched or remaining:
         detail += f" Steam's genres added for {fetched} more" + (
@@ -164,8 +167,9 @@ async def import_library(ctx: AppContext, steam: SteamClient, preview: bool) -> 
         lines.append(f"Note: {problem}")
     lines.append(
         f"Hours can't tell love from dislike: imported games are 'liked' from "
-        f"{ctx.settings.questlog_steam_liked_hours:g}h, otherwise 'played' or 'backlog'. Tell me which "
-        "ones you loved, disliked or dropped to sharpen your profile."
+        f"{settings.questlog_steam_liked_hours:g}h, 'tried' under {settings.questlog_steam_tried_hours:g}h "
+        "(doesn't count for your taste), otherwise 'played' or 'backlog'. Tell me which ones you loved, "
+        "disliked or dropped to sharpen your profile."
     )
     return lines
 

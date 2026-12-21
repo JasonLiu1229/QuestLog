@@ -7,6 +7,7 @@ that gives Claude live gaming data and a memory of your own taste. Ask in plain 
 > *"Any good horror games coming out on PC this year?"*
 > *"Is anything on my wishlist on sale?"*
 > *"I loved Terraria and Hades, I hated Genshin Impact. Recommend me something co-op."*
+> *"I love roguelikes and I hate horror."*
 > *"I have 2 hours tonight and want something chill. What should I play from my backlog?"*
 > *"Sync my Steam library."*
 
@@ -17,13 +18,14 @@ stay in your system's secure credential store.
 
 | Ask Claude... | What QuestLog does |
 |---|---|
-| "What big games are coming out?" / "Upcoming RPGs on Switch?" | Lists upcoming releases, most anticipated first, by genre and platform |
+| "What big games are coming out?" / "Upcoming RPGs on Switch?" | Lists upcoming releases, most anticipated first, by genre and platform. Rough dates show as "Q3 2027" instead of a fake exact day |
 | "What free games can I claim?" / "Free games on Steam?" | Lists games free to keep on Epic, Steam, GOG, itch.io and more, with claim links and end dates, plus next week's Epic freebie |
 | "Games like Hades?" | Finds similar games, with the genres and themes they share |
 | "Add Hades to my wishlist, tell me when it's under €10" | Keeps a local wishlist with optional target prices |
 | "Is anything on my wishlist on sale?" | Shows the Steam price in your currency, the best deal across 30+ PC stores and the all-time low |
 | "Is €19.99 a good price for Hollow Knight?" | Compares today's best price with the all-time low: buy now or wait |
 | "I loved Terraria, disliked Dark Souls, I own Outer Wilds" | Logs games and how you felt about them, building your taste profile |
+| "I love roguelikes and co-op, I hate horror" | Saves genre preferences. "Hate" keeps those games out of every recommendation |
 | "What kind of games do I like?" | Shows the genres, themes and keywords you like and dislike |
 | "Recommend me something" / "...a party game" / "...a roguelike on PC" | Recommends games you haven't played, with the reasons for each |
 | "I have 2 hours, something chill: what should I play?" | Picks from your backlog by taste, mood and time to finish |
@@ -165,8 +167,9 @@ Open a new chat and try: *"What free games can I claim right now?"*
 
 For good recommendations, QuestLog needs to know your games. Either sync Steam (*"sync my Steam
 library"*), or tell Claude about games you loved, liked and disliked, plus games you own but
-haven't played yet. Ten or more games work best. After a Steam sync, tell Claude which games you
-loved or didn't like: playtime alone can't tell.
+haven't played yet. Ten or more games work best. Genres you love or hate help too: *"I love
+roguelikes, I hate horror."* After a Steam sync, tell Claude which games you loved or didn't
+like: playtime alone can't tell.
 
 ## Modules
 
@@ -193,6 +196,7 @@ All settings go in `.env` in the project folder. Restart Claude after changing t
 | `EPIC_COUNTRY` | same as `QUESTLOG_COUNTRY` | Only if you want Epic's feed for another country |
 | `HTTP_TIMEOUT` | `20` | Seconds to wait for each data source |
 | `QUESTLOG_STEAM_LIKED_HOURS` | `20` | Steam import: games with at least this many hours count as "liked" |
+| `QUESTLOG_STEAM_TRIED_HOURS` | `2` | Steam import: games with less than this many hours count as "tried" and don't shape your taste |
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, `STEAM_API_KEY`, `STEAM_ID` | not set | Fallback if you can't use the credential store. The credential store wins if both are set |
 
 ## Your data and privacy
@@ -233,7 +237,7 @@ All settings go in `.env` in the project folder. Restart Claude after changing t
 ## For developers
 
 ```bash
-uv run pytest                 # 141 offline tests, every data source mocked
+uv run pytest                 # 162 offline tests, every data source mocked
 uv run questlog-mcp check     # live check of every data source
 npx @modelcontextprotocol/inspector uv run --directory . questlog-mcp   # try the tools in a browser
 ```

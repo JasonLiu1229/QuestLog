@@ -52,8 +52,10 @@ class Settings(BaseSettings):
     steam_api_key: SecretStr | None = None
     steam_id: str | None = None
 
-    # Steam import: games with at least this many hours count as "liked".
+    # Steam import: games with at least this many hours count as "liked",
+    # games with less than this many count as "tried" (they don't shape your taste).
     questlog_steam_liked_hours: float = Field(default=20.0, gt=0, le=10_000)
+    questlog_steam_tried_hours: float = Field(default=2.0, ge=0, le=1_000)
 
     # Comma-separated list, e.g. "core,library,taste,backlog". Core is always enabled.
     questlog_modules: str = "core,library,taste"

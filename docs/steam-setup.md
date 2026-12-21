@@ -67,13 +67,17 @@ How games enter your game log:
 | Played in the last 2 weeks | playing |
 | Never played | backlog |
 | 20 hours or more | liked |
+| Less than 2 hours | tried (doesn't count for your taste) |
 | Anything else | played |
 
 - **Games you logged yourself keep your status.** Steam only adds their hours. If you said you
   loved Terraria, it stays loved.
 - Steam can't tell love from dislike, so it never sets "loved", "disliked" or "dropped". After a
   sync, tell Claude which imported games you loved or didn't like.
-- The 20-hour line can be changed with `QUESTLOG_STEAM_LIKED_HOURS` in `.env`.
+- The 20-hour and 2-hour lines can be changed with `QUESTLOG_STEAM_LIKED_HOURS` and
+  `QUESTLOG_STEAM_TRIED_HOURS` in `.env`.
+- "Tried" is for games you opened briefly, like a free game you quit after 20 minutes. They stay
+  in your log, so they're never recommended back to you, but don't shape your taste.
 - Games IGDB doesn't know get Steam's genres and co-op/multiplayer categories instead, so they
   count in your taste profile too.
 - Syncing again later updates games that came from Steam (a "played" game you've since played

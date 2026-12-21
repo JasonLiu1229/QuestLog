@@ -2,7 +2,10 @@
 
 How it works, in short:
 - Every game you log has a weight: loved +3, liked +2, playing +2, played +0.5,
-  dropped -1, disliked -3. Backlog games count 0: owning a game isn't liking it.
+  dropped -1, disliked -3. Backlog and tried games count 0: owning a game, or opening it
+  for half an hour, isn't liking it.
+- Preferences you state directly ("I love roguelikes, I hate horror") add +6 / +3 / -3 / -6
+  to that tag, like two loved or disliked games would. "Hate" also excludes those games.
 - Each game's genres, themes, keywords, game modes and perspectives add that weight to the
   tag. The result is your profile: tags you like have positive scores, tags you dislike negative.
 - A candidate game scores the sum of its tags' profile scores, divided by the square root of
@@ -21,11 +24,13 @@ STATUS_WEIGHTS: dict[str, float] = {
     "playing": 2.0,  # still playing it: as strong a signal as "liked"
     "played": 0.5,
     "backlog": 0.0,
+    "tried": 0.0,  # opened it briefly: says nothing either way
     "dropped": -1.0,
     "disliked": -3.0,
 }
 POSITIVE = ("loved", "liked", "playing")
-OWNED = ("loved", "liked", "played", "dropped", "playing", "backlog")
+OWNED = ("loved", "liked", "played", "tried", "dropped", "playing", "backlog")
+PREF_WEIGHTS: dict[str, float] = {"love": 6.0, "like": 3.0, "dislike": -3.0, "hate": -6.0}
 
 FIELD_FACTORS: dict[str, float] = {
     "genres": 1.0,
@@ -60,6 +65,11 @@ class Profile:
     games_per_tag: Counter[Tag] = field(default_factory=Counter)
     status_counts: Counter[str] = field(default_factory=Counter)
     games_with_details: int = 0
+    stated: dict[Tag, str] = field(default_factory=dict)  # tag -> level the user stated
+
+    @property
+    def hated(self) -> set[Tag]:
+        return {t for t, level in self.stated.items() if level == "hate"}
 
     @property
     def positive_games(self) -> int:
@@ -67,7 +77,9 @@ class Profile:
 
     def informative(self, tag: Tag) -> bool:
         """Worth showing as a like/dislike? Noisy one-off keywords and tags that every
-        logged game has (e.g. 'Single player') say nothing about taste."""
+        logged game has (e.g. 'Single player') say nothing about taste. Stated ones always count."""
+        if tag in self.stated:
+            return True
         if tag[0] == "keywords" and self.games_per_tag[tag] < MIN_GAMES_FOR_KEYWORD:
             return False
         return not (self.games_with_details >= 3 and self.games_per_tag[tag] >= self.games_with_details)
@@ -87,9 +99,17 @@ class Profile:
         return ranked[:limit]
 
 
-def build_profile(entries: list[tuple[str, dict[str, Any] | None]]) -> Profile:
-    """entries: (status, IGDB meta or None) for every logged game."""
+def build_profile(
+    entries: list[tuple[str, dict[str, Any] | None]],
+    preferences: list[tuple[str, str, str]] | None = None,
+) -> Profile:
+    """entries: (status, IGDB meta or None) for every logged game.
+    preferences: (field, name, level) the user stated directly."""
     p = Profile()
+    for fld, name, level in preferences or []:
+        tag = (fld, name)
+        p.stated[tag] = level
+        p.scores[tag] = p.scores.get(tag, 0.0) + PREF_WEIGHTS[level]
     for status, meta in entries:
         p.status_counts[status] += 1
         weight = STATUS_WEIGHTS.get(status, 0.0)
@@ -121,6 +141,11 @@ def match(meta: dict[str, Any], profile: Profile) -> TasteMatch:
     likes = [t[1] for t, v in ranked if v >= 1 and profile.informative(t)]
     dislikes = [t[1] for t, v in ranked if v <= -1 and profile.informative(t)]
     return TasteMatch(total, likes[:4], dislikes[:3])
+
+
+def hated_tags(meta: dict[str, Any], profile: Profile) -> list[str]:
+    """Names of tags in this game that the user said they hate."""
+    return sorted(n for f, n in set(tags_of(meta)) & profile.hated)
 
 
 def quality(meta: dict[str, Any]) -> float:
